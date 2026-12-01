@@ -366,7 +366,7 @@ footer .disclaimer{font-size:11.5px;color:var(--slate-400);margin-top:10px;font-
   <div class="modal-card">
     <h3>🔐 Xác minh học sinh</h3>
     <p>Vui lòng nhập <b>ngày sinh</b> của học sinh (dd/mm/yyyy) để xem kết quả.</p>
-    <input type="text" id="verifyDob" placeholder="VD: 05/03/2012" inputmode="numeric" autocomplete="off">
+    <input type="text" id="verifyDob" placeholder="VD: 05/03/2012" inputmode="numeric" autocomplete="off" maxlength="10">
     <div class="modal-actions">
       <button class="btn btn-ghost" onclick="dongModalXacMinh()">Hủy</button>
       <button class="btn btn-primary" onclick="xacMinhVaTraCuu()">Xác nhận</button>
@@ -400,6 +400,12 @@ const $ = (id) => document.getElementById(id);
 function esc(s){ // chống chèn mã (XSS) với mọi dữ liệu trả về
   return String(s ?? "").replace(/[&<>"']/g, c =>
     ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+/* Chữa chuỗi bị lỗi bảng mã (hàm chính nằm trong cau-hinh.js) */
+function suaFont(s){
+  try { return (typeof window.suaLoiFont === 'function') ? window.suaLoiFont(s) : String(s == null ? '' : s); }
+  catch(e){ return String(s == null ? '' : s); }
 }
 
 /* ---------------- Trạng thái ---------------- */
@@ -535,16 +541,16 @@ function renderResult(payload){
   const subjects = payload.data.subjects || {};
 
   // 1) Thẻ hồ sơ
-  const ten = profile['HoTen'] || profile['Họ và tên'] || profile['Họ tên'] || profile['Tên học sinh'] || 'Học sinh';
+  const ten = suaFont(profile['HoTen'] || profile['Họ và tên'] || profile['Họ tên'] || profile['Tên học sinh'] || 'Học sinh');
   $('studentName').textContent = ten;
   const initials = ten.trim().split(/\s+/).slice(0,2).map(w=>w[0]).join('').toUpperCase();
   $('avatar').textContent = initials || 'HS';
 
-  const lop = profile['Lop'] || profile['Lớp'];
-  const ngaySinh = profile['NgaySinh'] || profile['Ngày sinh'];
-  const ma = profile['MaDinhDanh'] || profile['Mã định danh'];
-  const gvcn = profile['GVCN'];
-  const sdtGvcn = profile['SDT_GVCN'];
+  const lop = suaFont(profile['Lop'] || profile['Lớp']);
+  const ngaySinh = suaFont(profile['NgaySinh'] || profile['Ngày sinh']);
+  const ma = suaFont(profile['MaDinhDanh'] || profile['Mã định danh']);
+  const gvcn = suaFont(profile['GVCN']);
+  const sdtGvcn = suaFont(profile['SDT_GVCN'] || profile['SĐT GVCN']);
 
   const badges = [];
   if (lop) badges.push(['🎓', lop, 'blue']);
@@ -563,9 +569,11 @@ function renderResult(payload){
 
   const gopMon = {};
   Object.keys(subjects).forEach(rawName => {
-    const items = (subjects[rawName] || []).filter(it => it && String(it.diemSo ?? '').trim() !== '');
+    const items = (subjects[rawName] || [])
+      .filter(it => it && String(it.diemSo ?? '').trim() !== '')
+      .map(it => ({ loaiDiem: suaFont(it.loaiDiem), diemSo: it.diemSo }));
     if (!items.length) return;
-    const tenChuan = chuanHoaMonJs(rawName);
+    const tenChuan = chuanHoaMonJs(suaFont(rawName));
     if (!gopMon[tenChuan]) gopMon[tenChuan] = [];
     gopMon[tenChuan].push(...items);
   });
@@ -574,7 +582,7 @@ function renderResult(payload){
   const MON_CO_BAN = DANH_SACH_MON_WEB.filter(n => !['Ngoại ngữ 2','Ngoại ngữ 3','Giáo dục kinh tế và pháp luật'].includes(n));
   const cacMon = MON_CO_BAN.map(name => ({ name, items: gopMon[name] || [] }));
   Object.keys(gopMon).forEach(name => {
-    if (!DANH_SACH_MON_WEB.includes(name)) cacMon.push({ name, items: gopMon[name] });
+    if (!MON_CO_BAN.includes(name)) cacMon.push({ name, items: gopMon[name] });
   });
 
   cacMon.forEach(({ name, items }) => {
@@ -600,19 +608,41 @@ function renderResult(payload){
 
     // Chuẩn hóa tên cột điểm về 4 TX + GK + CK, giữ đúng vị trí (không dồn)
     function chuanHoaNhanDiem(loai){
-      const s = String(loai || '').toLowerCase().replace(/\s+/g,' ');
-      if (/thường xuyên\s*1|\btx\s*1\b/.test(s)) return 'Đánh giá thường xuyên 1';
-      if (/thường xuyên\s*2|\btx\s*2\b/.test(s)) return 'Đánh giá thường xuyên 2';
-      if (/thường xuyên\s*3|\btx\s*3\b/.test(s)) return 'Đánh giá thường xuyên 3';
-      if (/thường xuyên\s*4|\btx\s*4\b/.test(s)) return 'Đánh giá thường xuyên 4';
-      if (/giữa kỳ|giữa kì|\bgk\b/.test(s)) return 'Giữa kỳ';
-      if (/cuối kỳ|cuối kì|\bck\b/.test(s)) return 'Cuối kỳ';
+      const s = String(loai || '').toLowerCase().replace(/\s+/g,' ').trim();
+      if (/thường xuyên\s*1|thuong xuyen\s*1|\btx\s*1\b/.test(s)) return 'Đánh giá thường xuyên 1';
+      if (/thường xuyên\s*2|thuong xuyen\s*2|\btx\s*2\b/.test(s)) return 'Đánh giá thường xuyên 2';
+      if (/thường xuyên\s*3|thuong xuyen\s*3|\btx\s*3\b/.test(s)) return 'Đánh giá thường xuyên 3';
+      if (/thường xuyên\s*4|thuong xuyen\s*4|\btx\s*4\b/.test(s)) return 'Đánh giá thường xuyên 4';
+      if (/thường xuyên|thuong xuyen|\btx\b/.test(s)) return 'Đánh giá thường xuyên';
+      if (/giữa kỳ|giữa kì|giua ky|giua ki|\bgk\b/.test(s)) return 'Giữa kỳ';
+      if (/cuối kỳ|cuối kì|cuoi ky|cuoi ki|\bck\b/.test(s)) return 'Cuối kỳ';
       return String(loai || '').trim();
     }
     const NHAN_CHUAN = ['Đánh giá thường xuyên 1','Đánh giá thường xuyên 2','Đánh giá thường xuyên 3','Đánh giá thường xuyên 4','Giữa kỳ','Cuối kỳ'];
-    const timTheoNhan = (nhan) => items.find(it => chuanHoaNhanDiem(it.loaiDiem) === nhan);
+
+    // Gom điểm theo nhãn chuẩn (giữ đúng cột gốc, KHÔNG dồn điểm)
+    const theoNhan = {};
+    const txChuaSo = [];
+    items.forEach(it => {
+      const nhan = chuanHoaNhanDiem(it.loaiDiem);
+      if (nhan === 'Đánh giá thường xuyên'){
+        txChuaSo.push(it);            // dữ liệu cũ không ghi số cột TX
+        return;
+      }
+      if (!theoNhan[nhan]) theoNhan[nhan] = it;
+    });
+    // Chỉ với dữ liệu cũ thiếu số cột: điền lần lượt vào ô TX còn trống
+    let oTrong = 1;
+    txChuaSo.forEach(it => {
+      while (oTrong <= 4 && theoNhan['Đánh giá thường xuyên ' + oTrong]) oTrong++;
+      if (oTrong <= 4){
+        theoNhan['Đánh giá thường xuyên ' + oTrong] = it;
+        oTrong++;
+      }
+    });
+
     const rows = NHAN_CHUAN.map(nhan => {
-      const it = timTheoNhan(nhan);
+      const it = theoNhan[nhan];
       if (!it || String(it.diemSo ?? '').trim() === ''){
         return `<div class="score-row">
           <span class="score-kind">${esc(nhan)}</span>
@@ -626,10 +656,9 @@ function renderResult(payload){
           <span class="score-val n"></span>
         </div>`;
       }
-      const isTB = kindOf(it.loaiDiem) === 'TB';
-      return `<div class="score-row ${isTB?'official':''}">
-        <span class="score-kind">${isTB?'⭐ ':''}${esc(nhan)}</span>
-        <span class="score-val ${c.cls} ${isTB?'official':''}">${esc(c.label)}</span>
+      return `<div class="score-row">
+        <span class="score-kind">${esc(nhan)}</span>
+        <span class="score-val ${c.cls}">${esc(c.label)}</span>
       </div>`;
     }).join('');
 
@@ -643,10 +672,9 @@ function renderResult(payload){
         <div class="score-list">${rows}</div>
       </div>`);
   });
-
-  if (!nSubjects){
-    grid.innerHTML = `<div class="subject-card"><div class="score-list" style="padding:16px;color:var(--slate-500);text-align:center">Chưa có điểm nào được ghi nhận trong kỳ này.</div></div>`;
-  }
+  $('statSubjects').textContent = nSubjects;
+  const nhanHK = String(payload.hocKy || CONFIG.HOC_KY_LABEL || '');
+  $('statTerm').textContent = /(học kỳ|học kì)\s*(2|ii)\b/i.test(nhanHK) ? 'HK2' : 'HK1';
 
   const warn = $('redWarn');
   if (coMonDo){
@@ -658,8 +686,6 @@ function renderResult(payload){
     warn.style.display = 'none';
     warn.innerHTML = '';
   }
-  $('statSubjects').textContent = nSubjects;
-  $('statTerm').textContent = /2/.test(payload.hocKy||CONFIG.HOC_KY_LABEL) && /học kỳ 2|học kì 2/i.test(payload.hocKy||CONFIG.HOC_KY_LABEL) ? 'HK2' : 'HK1';
 
   $('result').style.display = 'block';
   hideStatus();
@@ -685,7 +711,7 @@ function performSearch(){
   fetchData(query)
     .then(payload => {
       $('searchBtn').disabled = false;
-      if (payload.error){ showStatus('warn', esc(payload.error)); return; }
+      if (payload.error){ showStatus('warn', esc(suaFont(payload.error))); return; }
       pendingPayload = payload;
       moModalXacMinh();
       hideStatus();
@@ -706,20 +732,54 @@ function moModalXacMinh(){
 function dongModalXacMinh(){
   $('verifyModal').classList.remove('show');
 }
+let dangXacMinh = false;
 function xacMinhVaTraCuu(){
   const dob = $('verifyDob').value.trim();
-  if (!dob){ $('verifyErr').textContent = 'Vui lòng nhập ngày sinh.'; $('verifyErr').style.display = 'block'; return; }
-  if (!pendingPayload){ dongModalXacMinh(); return; }
-  const profile = (pendingPayload.data && pendingPayload.data.profile) || {};
-  const dobHs = String(profile['Ngày sinh'] || '').replace(/\D/g,'');
-  const dobNhap = dob.replace(/\D/g,'');
-  if (!dobHs || dobNhap !== dobHs){
-    $('verifyErr').textContent = 'Ngày sinh không khớp. Vui lòng kiểm tra lại.';
+  if (!/^\d{2}\/\d{2}\/\d{4}$/.test(dob)){
+    $('verifyErr').textContent = 'Vui lòng nhập đủ ngày sinh 8 chữ số (dd/mm/yyyy).';
     $('verifyErr').style.display = 'block';
+    $('verifyDob').focus();
     return;
   }
-  $('verifyModal').classList.remove('show');
-  try{ renderResult(pendingPayload); }catch(e){ console.error(e); showStatus('error','Không hiển thị được dữ liệu. Vui lòng chụp màn hình báo lại cho trường.'); }
+  if (!pendingPayload || !lastQuery){ dongModalXacMinh(); return; }
+  if (dangXacMinh) return;
+  dangXacMinh = true;
+  $('verifyErr').style.display = 'none';
+
+  // Chế độ demo (chưa nối máy chủ): so ngày sinh trong dữ liệu mẫu
+  if (!CONFIG.SCRIPT_URL){
+    dangXacMinh = false;
+    const profile = (pendingPayload.data && pendingPayload.data.profile) || {};
+    const dobHs = String(profile['NgaySinh'] || profile['Ngày sinh'] || '').replace(/\D/g,'');
+    if (dobHs && dob.replace(/\D/g,'') !== dobHs){
+      $('verifyErr').textContent = 'Ngày sinh không khớp. Vui lòng kiểm tra lại.';
+      $('verifyErr').style.display = 'block';
+      return;
+    }
+    dongModalXacMinh();
+    try{ renderResult(pendingPayload); }catch(e){ console.error(e); showStatus('error','Không hiển thị được dữ liệu. Vui lòng chụp màn hình báo lại cho trường.'); }
+    return;
+  }
+
+  // Máy chủ xác minh ngày sinh và chỉ trả bảng điểm khi khớp
+  fetch(`${CONFIG.SCRIPT_URL}?id=${encodeURIComponent(lastQuery)}&dob=${encodeURIComponent(dob)}`)
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(payload => {
+      dangXacMinh = false;
+      if (!payload || payload.ok === false || payload.error){
+        $('verifyErr').textContent = suaFont((payload && payload.error) || 'Ngày sinh không khớp. Vui lòng kiểm tra lại.');
+        $('verifyErr').style.display = 'block';
+        return;
+      }
+      dongModalXacMinh();
+      try{ renderResult(payload); }catch(e){ console.error(e); showStatus('error','Không hiển thị được dữ liệu. Vui lòng chụp màn hình báo lại cho trường.'); }
+    })
+    .catch(err => {
+      dangXacMinh = false;
+      console.error(err);
+      $('verifyErr').textContent = 'Không kết nối được máy chủ. Kiểm tra mạng và thử lại.';
+      $('verifyErr').style.display = 'block';
+    });
 }
 
 function fetchData(id){
@@ -802,13 +862,13 @@ function DEMO_DATA(id){
       .then(r => r.json())
       .then(cfg => {
         if (!cfg || cfg.error) return;
-        const ten = cfg.tenTruong || CONFIG.SCHOOL_NAME;
+        const ten = suaFont(cfg.tenTruong) || CONFIG.SCHOOL_NAME;
         document.title = `EduScore — Tra cứu kết quả học tập | ${ten}`;
         $('schoolName').textContent = ten;
         document.querySelector('footer .school').textContent = ten;
-        if (cfg.hocKy) CONFIG.HOC_KY_LABEL = cfg.hocKy;
-        if (cfg.ghiChu) document.querySelector('.search-hint').textContent = cfg.ghiChu;
-        if (cfg.phuDe) document.querySelector('.subtitle').textContent = '📚 ' + cfg.phuDe;
+        if (cfg.hocKy) CONFIG.HOC_KY_LABEL = suaFont(cfg.hocKy);
+        if (cfg.ghiChu) document.querySelector('.search-hint').textContent = suaFont(cfg.ghiChu);
+        if (cfg.phuDe) document.querySelector('.subtitle').textContent = '📚 ' + suaFont(cfg.phuDe);
       })
       .catch(() => {}); // im lặng dùng cấu hình mặc định
   }

@@ -216,10 +216,10 @@ footer{text-align:center;padding:18px;font-size:11.5px;color:var(--slate-400)}
         <div class="s">Nhận .xlsx / .csv — tự nhận cột, đổ vào ô bên dưới để kiểm tra</div>
         <input type="file" id="gvcnFile" accept=".xlsx,.xls,.csv" class="hidden" onchange="docFileGvcn(this.files[0])">
       </div>
-      <textarea id="gvcnText" rows="7" placeholder="8A1 - Nguyễn Văn A&#10;8A2 - Trần Thị B&#10;8A3 - Lê Văn C&#10;...&#10;(phân cách giữa lớp và tên bằng dấu -, dấu phẩy, chấm phẩy hoặc hai chấm)" style="width:100%;padding:10px 12px;border:1.5px solid var(--slate-200);border-radius:9px;font-family:inherit;font-size:13.5px"></textarea>
+      <textarea id="gvcnText" rows="7" placeholder="8A1 - Nguyễn Văn A&#10;8A2 - Trần Thị B&#10;8A3 - Lê Văn C&#10;...&#10;(dán trực tiếp từ Excel cũng được; hoặc phân cách lớp và tên bằng dấu -, dấu phẩy, chấm phẩy, hai chấm)" style="width:100%;padding:10px 12px;border:1.5px solid var(--slate-200);border-radius:9px;font-family:inherit;font-size:13.5px"></textarea>
       <div class="file-zone" style="padding:12px 14px;margin:10px 0" onclick="document.getElementById('gvcnEmailFile').click()">
-        <div class="t" style="font-size:13px">Nhập email GVCN từ file Excel cả trường</div>
-        <div class="s">Nhận .xlsx/.csv — tự lọc theo danh sách GVCN theo lớp, chỉ thêm gmail, bỏ các dòng khác</div>
+        <div class="t" style="font-size:13px">Nhập email + số điện thoại GVCN từ file Excel cả trường</div>
+        <div class="s">Nhận .xlsx/.csv — chỉ điền cho các lớp đã có trong danh sách GVCN ở trên, các dòng khác bỏ qua</div>
         <input type="file" id="gvcnEmailFile" accept=".xlsx,.xls,.csv" class="hidden" onchange="nhapEmailGvcnTuFile(this.files[0])">
       </div>
       <div class="form-actions">
@@ -320,9 +320,9 @@ footer{text-align:center;padding:18px;font-size:11.5px;color:var(--slate-400)}
     <!-- Xuất dữ liệu (phía client) -->
     <div class="card">
       <h2>💾 Xuất dữ liệu</h2>
-      <div class="sub">Xuất danh mục hiện có ra file CSV (không cần máy chủ mới).</div>
+      <div class="sub">Xuất danh sách GVCN đang hiển thị (Lớp, GVCN, Email, Điện thoại) ra file CSV để lưu dự phòng.</div>
       <div class="form-actions">
-        <button class="btn btn-primary" onclick="xuatDanhMucCsv()">Xuất danh mục (CSV)</button>
+        <button class="btn btn-primary" onclick="xuatGvcnCsv()">Xuất danh sách GVCN (CSV)</button>
       </div>
     </div>
 
@@ -358,6 +358,21 @@ const CONFIG = {
 const $ = (id) => document.getElementById(id);
 let TOKEN = null;
 let DANH_MUC_HIENTAI = [];
+
+/* Gán text an toàn: bỏ qua nếu phần tử không còn trên trang (tránh vỡ cả trang) */
+function datText(id, giaTri){
+  const el = $(id);
+  if (el) el.textContent = (giaTri === undefined || giaTri === null) ? '' : giaTri;
+}
+function datValue(id, giaTri){
+  const el = $(id);
+  if (el) el.value = (giaTri === undefined || giaTri === null) ? '' : giaTri;
+}
+/* Chữa chuỗi lỗi bảng mã (hàm nằm trong cau-hinh.js) */
+function suaFont(s){
+  try { return (typeof window.suaLoiFont === 'function') ? window.suaLoiFont(s) : String(s == null ? '' : s); }
+  catch(e){ return String(s == null ? '' : s); }
+}
 
 function esc(s){
   return String(s ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -433,39 +448,53 @@ function vaoBangDieuKhien(macDinh){
 
 /* ================= TẢI DỮ LIỆU ================= */
 async function taiDuLieu(){
+  let d;
   try {
-    const d = await apiGet('dashboard', { token: TOKEN });
-    if (!xuLyKetQua(d)) return;
+    d = await apiGet('dashboard', { token: TOKEN });
+  } catch (e){
+    console.error(e);
+    toast('err', 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại (F5).');
+    return;
+  }
+  if (!xuLyKetQua(d)) return;
+  try {
     DANH_MUC_HIENTAI = d.danhMuc || [];
-    $('topTenTruong').textContent = d.meta.TEN_TRUONG;
-    $('stKhoi').textContent = d.thongKe.soKhoi;
-    $('stLop').textContent = d.thongKe.soLop;
-    $('stMon').textContent = d.thongKe.soMon;
-    $('stHS').textContent = d.thongKe.soHocSinh;
-    $('btnOpenSheet').href = d.sheetUrl || '#';
+    const meta = d.meta || {};
+    const tk = d.thongKe || {};
+    datText('topTenTruong', suaFont(meta.TEN_TRUONG));
+    datText('stKhoi', tk.soKhoi ?? 0);
+    datText('stLop', tk.soLop ?? 0);
+    datText('stMon', tk.soMon ?? 0);
+    datText('stHS', tk.soHocSinh ?? 0);
+    const btnSheet = $('btnOpenSheet');
+    if (btnSheet) btnSheet.href = d.sheetUrl || '#';
     // cấu hình
-    $('cTenTruong').value = d.meta.TEN_TRUONG || '';
-    $('cPhuDe').value = d.meta.PHU_DE || '';
-    $('cHocKy').value = d.meta.HOC_KY || '';
-    $('cHocKyLoc').value = d.meta.HOC_KY_LOC || 'HK1';
-    $('cGhiChu').value = d.meta.GHI_CHU || '';
+    datValue('cTenTruong', suaFont(meta.TEN_TRUONG));
+    datValue('cPhuDe', suaFont(meta.PHU_DE));
+    datValue('cHocKy', suaFont(meta.HOC_KY));
+    datValue('cHocKyLoc', meta.HOC_KY_LOC || 'HK1');
+    datValue('cGhiChu', suaFont(meta.GHI_CHU));
     if (d.gvcnText !== undefined){
       const emailMap = JSON.parse(localStorage.getItem('ntb_gvcn_email') || '{}');
       const lines = String(d.gvcnText || '').split(/\r?\n/).map(line => {
         if (!line.trim()) return '';
-        const parts = line.split(/[-,;:]/);
-        const lop = String(parts[0] || '').trim();
-        const gv = String(parts.slice(1).join('-') || '').trim();
-        const email = emailMap[lop];
-        return email ? `${lop} | ${gv} | ${email}` : (gv ? `${lop} - ${gv}` : line.trim());
+        const p = tachDongGvcn(line);
+        if (!p) return line.trim();
+        const email = p.email || emailMap[p.lop] || '';
+        const phone = p.phone || '';
+        return noiDongGvcn(p.lop, p.gv, email, phone);
       });
-      const merged = lines.join('\n');
-      $('gvcnText').value = merged;
-      $('gvcnText').dataset.original = merged;
+      const merged = lines.filter(Boolean).join('\n');
+      const ta = $('gvcnText');
+      if (ta){
+        ta.value = merged;
+        ta.dataset.original = merged;
+      }
     }
-    taiNhatKy();
+    veBangDanhMuc();
   } catch (e){
-    toast('err', 'Không tải được dữ liệu. Kiểm tra kết nối và thử lại (F5).');
+    console.error(e);
+    toast('err', 'Dữ liệu tải về không đúng định dạng: ' + (e && e.message ? e.message : e));
   }
 }
 
@@ -488,58 +517,13 @@ function veBangDanhMuc(){
       <td class="muted">${esc(r.CapNhatCuoi || '—')}</td>
       <td>
         <div class="row-btns">
-          <button class="icon-btn" onclick='moFormSua(${JSON.stringify(JSON.stringify(r))})'>Sửa</button>
           <button class="icon-btn danger" onclick="xoaDanhMuc('${esc(r.TabName)}', ${Number(r.SoHS)||0})">Xóa</button>
         </div>
       </td>
     </tr>`).join('');
 }
 
-/* ================= DANH MỤC: THÊM / SỬA / XÓA ================= */
-function moFormDanhMuc(){
-  $('formHint').textContent = '';
-  $('fKhoi').value='8'; $('fLop').value=''; $('fMon').value=''; $('fGV').value='';
-  $('fEmail').value=''; $('fGhiChu').value='';
-  $('fHK').value = $('cHocKyLoc').value || 'HK1';
-  $('formDanhMuc').dataset.stt = '';
-  $('formDanhMuc').classList.remove('hidden');
-  $('fLop').focus();
-}
-function moFormSua(jsonStr){
-  const r = JSON.parse(jsonStr);
-  $('formDanhMuc').dataset.stt = r.STT || '';
-  $('fKhoi').value = r.Khoi || '8';
-  $('fLop').value = r.Lop || '';
-  $('fMon').value = r.Mon || '';
-  $('fGV').value = r.GiaoVien || '';
-  $('fEmail').value = r.Email || '';
-  $('fHK').value = r.HocKy || 'HK1';
-  $('fGhiChu').value = r.GhiChu || '';
-  $('formHint').textContent = 'Đang sửa: ' + r.TabName;
-  $('formDanhMuc').classList.remove('hidden');
-  $('formDanhMuc').scrollIntoView({behavior:'smooth', block:'center'});
-}
-function dongFormDanhMuc(){ $('formDanhMuc').classList.add('hidden'); }
-
-async function luuDanhMuc(){
-  const stt = $('formDanhMuc').dataset.stt || '';
-  const row = {
-    STT: stt, Khoi: $('fKhoi').value, Lop: $('fLop').value.trim(), Mon: $('fMon').value.trim(),
-    GiaoVien: $('fGV').value.trim(), Email: $('fEmail').value.trim(),
-    HocKy: $('fHK').value, GhiChu: $('fGhiChu').value.trim(),
-  };
-  if (!row.Lop || !row.Mon){ toast('err','Cần nhập đủ Lớp và Môn.'); return; }
-  $('btnSaveDm').disabled = true;
-  try {
-    const res = await apiPost('registrySave', { data: row });
-    if (xuLyKetQua(res, 'Đã lưu danh mục.')){
-      if (res.danhMuc) DANH_MUC_HIENTAI = res.danhMuc;
-      veBangDanhMuc(); dongFormDanhMuc(); lamMoiThongKe();
-    }
-  } catch(e){ toast('err','Không kết nối được máy chủ.'); }
-  finally { $('btnSaveDm').disabled = false; }
-}
-
+/* ================= DANH MỤC: XÓA ================= */
 async function xoaDanhMuc(tabName, soHS){
   if (!confirm(`Xóa "${tabName}" khỏi danh mục?`)) return;
   const xoaTab = soHS > 0 ? confirm('Xóa LUÔN cả tab điểm này trên Sheet? (Chọn "Hủy" nếu chỉ gỡ khỏi danh mục, giữ lại tab)') : false;
@@ -560,20 +544,7 @@ function lamMoiThongKe(){
   $('stMon').textContent=DANH_MUC_HIENTAI.length;
 }
 
-/* ================= ĐỒNG BỘ / CẤU HÌNH / MẬT KHẨU ================= */
-async function dongBoNgay(){
-  const btn = $('btnSync');
-  btn.disabled = true;
-  $('btnSyncLabel').innerHTML = '<span class="spinner"></span>&nbsp;Đang gộp dữ liệu…';
-  try {
-    const res = await apiPost('syncNow', {});
-    if (xuLyKetQua(res)) { toast('ok', res.msg || 'Đã đồng bộ xong.'); taiDuLieu(); }
-  } catch(e){ toast('err','Không kết nối được máy chủ.'); }
-  finally {
-    btn.disabled = false;
-    $('btnSyncLabel').textContent = 'Đồng bộ ngay';
-  }
-}
+/* ================= CẤU HÌNH / MẬT KHẨU ================= */
 
 /* ================= GVCN THEO LỚP ================= */
 
@@ -581,6 +552,62 @@ async function dongBoNgay(){
 function boDauGvcn(s){
   return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/g, 'd').replace(/Đ/g, 'D');
+}
+
+/**
+ * Tách 1 dòng phân công chủ nhiệm → { lop, gv, email, phone }
+ * Nhận được: dán từ Excel (tab), "6A1 | Tên GV | email | sđt", "6A1 - Tên GV".
+ */
+function tachDongGvcn(line){
+  let s = String(line == null ? '' : line).replace(/\u00A0/g, ' ').trim();
+  if (!s) return null;
+  let parts;
+  if (s.indexOf('\t') >= 0){
+    parts = s.split('\t');
+  } else if (s.indexOf('|') >= 0){
+    parts = s.split('|');
+  } else {
+    const m = s.match(/^(\S+)\s*[-–—,:;]\s*(.+)$/);
+    if (m){
+      parts = [m[1], m[2]];
+    } else {
+      const m2 = s.match(/^(\d{1,2}[A-Za-zĐđ][^\s]*)\s+(.+)$/);
+      if (!m2) return null;
+      parts = [m2[1], m2[2]];
+    }
+  }
+  parts = parts.map(p => String(p == null ? '' : p).replace(/\s+/g, ' ').trim());
+  const lop = parts[0] || '';
+  const gv = parts[1] || '';
+  const email = parts[2] || '';
+  const phone = parts[3] || '';
+  if (!lop || !gv) return null;
+  // bỏ dòng tiêu đề ("Lop | GVCN | Email | DienThoai") và dòng tổng
+  const lopKey = boDauGvcn(lop).toLowerCase().trim();
+  const gvKey = boDauGvcn(gv).toLowerCase().trim();
+  if (!/\d/.test(lop)) return null;
+  if (/^(lop|stt|tt)$/.test(lopKey)) return null;
+  if (/^(gvcn|giao vien|ho ten|ho va ten|ten giao vien)$/.test(gvKey)) return null;
+  if (/^tong/.test(lopKey)) return null;
+  return { lop, gv: suaFont(gv), email, phone };
+}
+
+/** Ghép 1 dòng GVCN chuẩn để hiển thị/lưu */
+function noiDongGvcn(lop, gv, email, phone){
+  if (!lop || !gv) return '';
+  if (email || phone) return [lop, gv, email || '', phone || ''].join(' | ');
+  return lop + ' | ' + gv;
+}
+
+/** Văn bản nhiều dòng → mảng dòng chuẩn "Lop | GVCN | Email | DienThoai" */
+function lamSachGvcnText(text){
+  return String(text || '').split(/\r?\n/)
+    .map(line => {
+      const d = tachDongGvcn(line);
+      return d ? noiDongGvcn(d.lop, d.gv, d.email, d.phone) : '';
+    })
+    .filter(Boolean)
+    .join('\n');
 }
 
 /** Đọc file Excel/CSV phân công chủ nhiệm → tự tìm cột Lớp + GVCN → đổ vào ô nhập */
@@ -624,7 +651,7 @@ async function docFileGvcn(file){
       const email = colEmail >= 0 ? String(rows[i][colEmail] || '').trim() : '';
       const phone = colPhone >= 0 ? String(rows[i][colPhone] || '').trim() : '';
       if (lop && gv && /\d/.test(lop) && !/^tổng/.test(boDauGvcn(lop).toLowerCase())){
-        dong.push([lop, gv, email, phone].filter(x => x !== '').join(' | '));
+        dong.push(noiDongGvcn(lop, gv, email, phone));
       }
     }
     if (!dong.length){
@@ -632,7 +659,9 @@ async function docFileGvcn(file){
       return;
     }
     dong.sort(function (a, b){ return a.localeCompare(b, 'vi', { numeric: true }); });
-    $('gvcnText').value = dong.join('\n');
+    const ta = $('gvcnText');
+    ta.value = dong.join('\n');
+    ta.dataset.original = ta.value;
     $('gvcnHelp').textContent = 'Đã nhận ' + dong.length + ' lớp từ file — kiểm tra rồi bấm Lưu.';
     toast('ok', 'Đã nhận diện ' + dong.length + ' lớp từ file.');
   } catch (e){
@@ -641,27 +670,33 @@ async function docFileGvcn(file){
   }
 }
 
-function lamSachGvcnText(text){
-  return String(text || '').split(/\r?\n/).map(line => {
-    if (!line.trim()) return '';
-    const parts = line.indexOf('|') >= 0 ? line.split('|') : line.split(/[-,;:]/);
-    const lop = String(parts[0] || '').trim();
-    const gv = String(parts[1] || '').trim();
-    return lop && gv ? (lop + ' - ' + gv) : line.trim();
-  }).filter(Boolean).join('\n');
-}
 async function luuGvcn(){
-  const text = $('gvcnText').value.trim();
-  if (!text){ toast('err','Chưa có danh sách nào để lưu.'); return; }
+  const raw = $('gvcnText').value.trim();
+  if (!raw){ toast('err','Chưa có danh sách nào để lưu.'); return; }
+  const text = lamSachGvcnText(raw);
+  if (!text){
+    toast('err','Không đọc được dòng nào. Mỗi dòng cần dạng: 6A1 | Tên giáo viên');
+    return;
+  }
   $('btnGvcn').disabled = true;
   try {
-    let res = await apiPost('gvcnSave', { text: text });
-    if (res && (res.soLop === 0 || /0 lớp/.test(res.msg || ''))){
-      // backend cũ không hiểu email/SĐT → lưu tên GVCN để không mất dữ liệu
-      res = await apiPost('gvcnSave', { text: lamSachGvcnText(text) });
+    let res = await apiPost('gvcnSave', { text });
+    if (res && !res.error && (res.soLop === 0 || /0 lớp/.test(res.msg || ''))){
+      // backend cũ: chỉ nhận "Lop - Ten GVCN"
+      const textCu = String(raw).split(/\r?\n/).map(line => {
+        const d = tachDongGvcn(line);
+        return d ? (d.lop + ' - ' + d.gv) : '';
+      }).filter(Boolean).join('\n');
+      res = await apiPost('gvcnSave', { text: textCu });
     }
-    if (xuLyKetQua(res)) toast('ok', res.msg || 'Đã lưu danh sách GVCN.');
-  } catch(e){ toast('err','Không kết nối được máy chủ.'); }
+    if (xuLyKetQua(res)){
+      toast('ok', res.msg || 'Đã lưu danh sách GVCN.');
+      $('gvcnText').value = text;
+      $('gvcnText').dataset.original = text;
+      $('gvcnHelp').textContent = 'Đã lưu ' + (res.soLop || text.split('\n').length) + ' lớp.';
+      taiDuLieu();
+    }
+  } catch(e){ console.error(e); toast('err','Không kết nối được máy chủ.'); }
   finally { $('btnGvcn').disabled = false; }
 }
 
@@ -806,14 +841,26 @@ function trySmis(rows){
     });
   }
   const h1 = rows[h], h2 = rows[h + 1] || [];
-  let nhom = ''; // nhớ nhãn nhóm (ĐĐGtx trải trên nhiều cột con 1..5)
+  // Dòng h+1 có phải là dòng tiêu đề phụ (chỉ chứa số cột 1..n) hay đã là dữ liệu?
+  const dongPhu = h2.length > 0 &&
+    h2.some(function (c) { return /^\d+$/.test(String(c || '').trim()); }) &&
+    h2.every(function (c) { const t = String(c || '').trim(); return t === '' || /^\d+$/.test(t); });
+  let nhom = ''; // nhớ nhãn nhóm (ĐĐGtx trải trên nhiều cột con 1..4)
+  let dangGtx = false, demGtx = 0;
   const headers = h1.map((c, i) => {
     // an toàn cả LF lẫn CRLF: SMIS đôi khi ngắt dòng trong ô bằng \r\n
     const a = String(c || '').replace(/\r|\n/g, '').trim();
-    const b = String(h2[i] || '').trim();
+    const b = dongPhu ? String(h2[i] || '').trim() : '';
     if (a) nhom = a;
-    const g = String(a || (/^\d+$/.test(b) ? nhom : '')).toLowerCase().replace(/\s+/g, '');
-    if (g.includes('gtx')) return /^\d+$/.test(b) ? 'Đánh giá thường xuyên ' + b : 'Đánh giá thường xuyên';
+    const g = String(a || ((/^\d+$/.test(b) || dangGtx) ? nhom : '')).toLowerCase().replace(/\s+/g, '');
+    if (g.includes('gtx')){
+      if (!dangGtx){ dangGtx = true; demGtx = 0; }
+      demGtx++;
+      const so = /^\d+$/.test(b) ? parseInt(b, 10) : demGtx;
+      if (so > 4) return '';                     // chỉ hiển thị 4 cột thường xuyên
+      return 'Đánh giá thường xuyên ' + so;       // giữ đúng vị trí cột gốc
+    }
+    dangGtx = false;
     if (g.includes('gk')) return 'Giữa kỳ';
     if (g.includes('ck')) return 'Cuối kỳ';
     if (g.includes('tbmhk1')) return 'TB HK1';
@@ -824,7 +871,8 @@ function trySmis(rows){
   });
   const colMa = headers.findIndex(t => /Mã định danh/.test(t));
   if (colMa === -1) return null;
-  const data = rows.slice(h + 2).filter(r => String(r[colMa] || '').replace(/\D/g, '').length >= 8);
+  const batDau = h + (dongPhu ? 2 : 1);
+  const data = rows.slice(batDau).filter(r => String(r[colMa] || '').replace(/\D/g, '').length >= 8);
   if (!data.length) return null;
   return { lop, mon, gv, hk, headers, rows: data, colMa };
 }
@@ -909,9 +957,10 @@ function hienSmis(){
 
   // xem trước bảng đầu tiên
   const t0 = smisTables[0];
-  const muc = ['Đánh giá thường xuyên 1','Đánh giá thường xuyên 2','Đánh giá thường xuyên 3','Đánh giá thường xuyên 4','Đánh giá thường xuyên 5','Giữa kỳ','Cuối kỳ','TB HK1','TB cả năm'];
-  const seCot = [t0.colMa, t0.headers.findIndex(x => /Họ và tên/.test(x))].concat(
-    muc.map(m => t0.headers.indexOf(m)).filter(i => i >= 0));
+  const muc = ['Đánh giá thường xuyên 1','Đánh giá thường xuyên 2','Đánh giá thường xuyên 3','Đánh giá thường xuyên 4','Giữa kỳ','Cuối kỳ','TB HK1','TB cả năm'];
+  const dsCot = [t0.colMa, t0.headers.findIndex(x => /Họ và tên/.test(x))].concat(
+    muc.map(m => t0.headers.indexOf(m)));
+  const seCot = dsCot.filter((v, i, a) => v >= 0 && a.indexOf(v) === i);
   let p = '<thead><tr>' + seCot.map(i => `<th>${esc(t0.headers[i])}</th>`).join('') + '</tr></thead><tbody>';
   t0.rows.slice(0, 5).forEach(r => { p += '<tr>' + seCot.map(i => `<td>${esc(r[i])}</td>`).join('') + '</tr>'; });
   $('previewTable').innerHTML = p + '</tbody>';
@@ -1152,27 +1201,28 @@ function huyNap(){
 })();
 
 /* ================= XUAT DU LIEU (CLIENT) + XAC MINH GVCN (CLIENT) ================= */
-function xuatDanhMucCsv(){
-  if (!DANH_MUC_HIENTAI || !DANH_MUC_HIENTAI.length){ toast('err','Chưa có danh mục để xuất.'); return; }
-  const header = ['STT','Khoi','Lop','Mon','GiaoVien','Email','TabName','HocKy','SoHS','CapNhatCuoi','GhiChu'];
-  const rows = [header].concat(DANH_MUC_HIENTAI.map(r => header.map(k => String(r[k] || ''))));
-  const csv = rows.map(row => row.map(c => /[",\n]/.test(c) ? '"' + c.replace(/"/g,'""') + '"' : c).join(',')).join('\n');
-  const blob = new Blob([csv], { type:'text/csv;charset=utf-8;' });
+function xuatGvcnCsv(){
+  const dong = [];
+  String($('gvcnText').value || '').split(/\r?\n/).forEach(line => {
+    const d = tachDongGvcn(line);
+    if (d) dong.push([d.lop, d.gv, d.email, d.phone]);
+  });
+  if (!dong.length){ toast('err','Chưa có danh sách GVCN để xuất.'); return; }
+  const rows = [['Lop','GVCN','Email','DienThoai']].concat(dong);
+  const csv = rows.map(row => row.map(c => /[",\n]/.test(String(c)) ? '"' + String(c).replace(/"/g,'""') + '"' : String(c)).join(',')).join('\n');
+  const blob = new Blob(['\uFEFF' + csv], { type:'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url; a.download = 'danh-muc.csv';
+  a.href = url; a.download = 'gvcn.csv';
   document.body.appendChild(a); a.click(); a.remove();
   URL.revokeObjectURL(url);
-  toast('ok','Đã xuất danh mục.');
+  toast('ok','Đã xuất danh sách GVCN (' + dong.length + ' lớp).');
 }
 function phanTichGvcnText(text){
   const map = {};
   String(text || '').split(/\r?\n/).forEach(line => {
-    if (!line.trim()) return;
-    const parts = line.indexOf('|') >= 0 ? line.split('|') : line.split(/[-,;:]/);
-    const lop = String(parts[0] || '').trim();
-    const gv = String(parts[1] || '').trim();
-    if (lop && gv) map[lop] = gv;
+    const d = tachDongGvcn(line);
+    if (d) map[d.lop] = d;
   });
   return map;
 }
@@ -1184,11 +1234,11 @@ async function xacMinhGvcn(){
   const khac = [], thieu = [], duThua = [];
   Object.keys(hienTai).forEach(lop => {
     if (!nhap[lop]) thieu.push(lop);
-    else if (phanTichGvcnText(lop) !== phanTichGvcnText(lop) ) {}
-    else if (nhap[lop].trim().toLowerCase() !== hienTai[lop].trim().toLowerCase()) khac.push(lop);
+    else if (String(nhap[lop].gv).trim().toLowerCase() !== String(hienTai[lop].gv).trim().toLowerCase()) khac.push(lop);
   });
   Object.keys(nhap).forEach(lop => { if (!hienTai[lop]) duThua.push(lop); });
-  const msg = `Nhập ${Object.keys(nhap).length} lớp, hiện có ${Object.keys(hienTai).length} lớp. Khớp: ${Object.keys(hienTai).length - khac.length - thieu.length}. Khác: ${khac.length}. Thiếu: ${thieu.length}. Thừa: ${duThua.length}.`;
+  const soKhop = Object.keys(hienTai).length - khac.length - thieu.length;
+  const msg = `Nhập ${Object.keys(nhap).length} lớp, hiện có ${Object.keys(hienTai).length} lớp. Khớp: ${soKhop}. Khác: ${khac.length}. Thiếu: ${thieu.length}. Thừa: ${duThua.length}.`;
   $('gvcnHelp').textContent = msg;
   toast('info', msg);
 }
@@ -1219,69 +1269,66 @@ async function nhapEmailGvcnTuFile(file){
         if (e === -1 && (s.includes('email') || s.includes('e-mail') || s.includes('thu dien tu') || s.includes('gmail'))) e = idx;
         if (p === -1 && (s.includes('dien thoai') || s.includes('so dt') || s.includes('phone') || s.includes('sdt') || s.includes('di dong'))) p = idx;
       });
-      if (e !== -1 && (l !== -1 || t !== -1)){ h=i; colLop=l; colTen=t; colEmail=e; colPhone=p; break; }
+      if ((e !== -1 || p !== -1) && (l !== -1 || t !== -1)){ h=i; colLop=l; colTen=t; colEmail=e; colPhone=p; break; }
     }
-    if (h === -1 || colEmail === -1){
-      toast('err', 'Không tìm thấy cột Email trong file.');
+    if (h === -1 || (colEmail === -1 && colPhone === -1)){
+      toast('err', 'Không tìm thấy cột Email/Số điện thoại trong file.');
       return;
     }
-    const mapLop = {}, mapTen = {}, mapPhone = {};
+    const mapLop = {}, mapTen = {}, mapPhone = {}, mapPhoneLop = {};
     for (let i = h+1; i < rows.length; i++){
-      const email = String(rows[i][colEmail] || '').trim();
-      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) continue;
+      const email = colEmail >= 0 ? String(rows[i][colEmail] || '').trim() : '';
+      const phone = colPhone >= 0 ? String(rows[i][colPhone] || '').trim() : '';
+      const coEmail = email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+      if (!coEmail && !phone) continue;
       if (colLop >= 0){
         const lop = String(rows[i][colLop] || '').replace(/^lớp\s*/i,'').trim();
-        if (lop) mapLop[lop] = email;
+        if (lop){
+          if (coEmail) mapLop[lop] = email;
+          if (phone) mapPhoneLop[lop] = phone;
+        }
       }
       if (colTen >= 0){
         const ten = chuanHoaTenGvcn(rows[i][colTen]);
-        const phone2 = colPhone >= 0 ? String(rows[i][colPhone] || '').trim() : '';
-        if (ten){ mapTen[ten] = email; if (phone2) mapPhone[ten] = phone2; }
+        if (ten){
+          if (coEmail) mapTen[ten] = email;
+          if (phone) mapPhone[ten] = phone;
+        }
       }
     }
     // lưu email vào localStorage để không mất khi tải lại
     const emailMap = JSON.parse(localStorage.getItem('ntb_gvcn_email') || '{}');
-    $('gvcnText').value.split(/\r?\n/).forEach(line => {
-      if (!line.trim()) return;
-      const parts = line.indexOf('|') >= 0 ? line.split('|') : line.split(/[-,;:]/);
-      const lop = String(parts[0] || '').trim();
-      const ten = String(parts[1] || '').trim();
-      if (mapLop[lop]) emailMap[lop] = mapLop[lop];
-      else {
-        const tenKey = chuanHoaTenGvcn(ten);
-        if (mapTen[tenKey]) emailMap[lop] = mapTen[tenKey];
-      }
-    });
-    localStorage.setItem('ntb_gvcn_email', JSON.stringify(emailMap));
-
-    // cập nhật danh sách GVCN hiện có
-    const lines = $('gvcnText').value.split(/\r?\n/).filter(l => l.trim());
+    const phoneMap = JSON.parse(localStorage.getItem('ntb_gvcn_phone') || '{}');
     let soThem = 0;
-    const moi = lines.map(line => {
-      const parts = line.indexOf('|') >= 0 ? line.split('|') : line.split(/[-,;:]/);
-      const lop = String(parts[0] || '').trim();
-      const ten = String(parts[1] || '').trim();
-      let email = parts[2] ? String(parts[2]).trim() : '';
-      let phone = parts[3] ? String(parts[3]).trim() : '';
+    const moi = String($('gvcnText').value || '').split(/\r?\n/).map(line => {
+      const d = tachDongGvcn(line);
+      if (!d) return line.trim();
+      let email = d.email;
+      let phone = d.phone;
       if (!email){
-        if (mapLop[lop]) { email = mapLop[lop]; soThem++; }
+        if (mapLop[d.lop]) email = mapLop[d.lop];
         else {
-          const tenKey = chuanHoaTenGvcn(ten);
-          if (mapTen[tenKey]) { email = mapTen[tenKey]; soThem++; }
+          const tenKey = chuanHoaTenGvcn(d.gv);
+          if (mapTen[tenKey]) email = mapTen[tenKey];
         }
+        if (email) soThem++;
       }
       if (!phone){
-        if (mapPhone[lop]) phone = mapPhone[lop];
+        if (mapPhoneLop[d.lop]) phone = mapPhoneLop[d.lop];
         else {
-          const tenKey = chuanHoaTenGvcn(ten);
+          const tenKey = chuanHoaTenGvcn(d.gv);
           if (mapPhone[tenKey]) phone = mapPhone[tenKey];
         }
       }
-      const fields = [lop, ten, email, phone].filter(x => String(x).trim() !== '');
-      return email ? fields.join(' | ') : `${lop} - ${ten}`;
-    });
+      if (email) emailMap[d.lop] = email;
+      if (phone) phoneMap[d.lop] = phone;
+      return noiDongGvcn(d.lop, d.gv, email, phone);
+    }).filter(Boolean);
+    localStorage.setItem('ntb_gvcn_email', JSON.stringify(emailMap));
+    localStorage.setItem('ntb_gvcn_phone', JSON.stringify(phoneMap));
+
     $('gvcnText').value = moi.join('\n');
-    $('gvcnHelp').textContent = `Đã thêm email cho ${soThem} GVCN từ file toàn trường.`;
+    $('gvcnHelp').textContent = `Đã thêm email cho ${soThem} GVCN từ file toàn trường. Bấm Lưu để ghi vào Google Sheet.`;
     toast('ok', `Đã thêm email cho ${soThem} GVCN.`);
   } catch(e){
     console.error(e);
@@ -1323,11 +1370,8 @@ function taoThongBaoText(nhom){
 function layEmailTheoLop(){
   const map = {};
   String($('gvcnText').value || '').split(/\r?\n/).forEach(line => {
-    if (!line.trim()) return;
-    const parts = line.indexOf('|') >= 0 ? line.split('|') : line.split(/[-,;:]/);
-    const lop = String(parts[0] || '').trim();
-    const email = parts.length >= 3 ? String(parts[2] || '').trim() : '';
-    if (lop && email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) map[lop] = email;
+    const d = tachDongGvcn(line);
+    if (d && d.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email)) map[d.lop] = d.email;
   });
   return map;
 }
