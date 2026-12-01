@@ -267,16 +267,23 @@ function xoaToanBoDiem() {
 
 /* ========================= 2) Cáº¤U HÃŒNH CÃ”NG KHAI ========================= */
 
+function sachVanBan(s, fallback) {
+  s = String(s || '').trim();
+  if (!s) return fallback;
+  // Nếu chuỗi bị lỗi mã hóa (mojibake) thì dùng giá trị mặc định ASCII
+  if (/[ÃÆáºá»â€]/.test(s)) return fallback;
+  return s;
+}
 function layCauHinhCongKhai() {
   const meta = docMeta(moSheet());
   return {
     ok: true,
-    tenTruong: meta.TEN_TRUONG || CAU_HINH_MAC_DINH.TEN_TRUONG,
-    phuDe:     meta.PHU_DE || CAU_HINH_MAC_DINH.PHU_DE,
-    hocKy:     meta.HOC_KY || CAU_HINH_MAC_DINH.HOC_KY,
+    tenTruong: sachVanBan(meta.TEN_TRUONG, CAU_HINH_MAC_DINH.TEN_TRUONG),
+    phuDe:     sachVanBan(meta.PHU_DE, CAU_HINH_MAC_DINH.PHU_DE),
+    hocKy:     sachVanBan(meta.HOC_KY, CAU_HINH_MAC_DINH.HOC_KY),
     namHoc:    meta.NAM_HOC || CAU_HINH_MAC_DINH.NAM_HOC,
     capNhat:   meta.CAP_NHAT || '',
-    ghiChu:    meta.GHI_CHU || CAU_HINH_MAC_DINH.GHI_CHU,
+    ghiChu:    sachVanBan(meta.GHI_CHU, CAU_HINH_MAC_DINH.GHI_CHU),
   };
 }
 
@@ -339,13 +346,13 @@ function layDashboard() {
     ok: true,
     danhMuc: dm,
     meta: {
-      TEN_TRUONG: meta.TEN_TRUONG || CAU_HINH_MAC_DINH.TEN_TRUONG,
-      PHU_DE: meta.PHU_DE || CAU_HINH_MAC_DINH.PHU_DE,
-      HOC_KY: meta.HOC_KY || CAU_HINH_MAC_DINH.HOC_KY,
+      TEN_TRUONG: sachVanBan(meta.TEN_TRUONG, CAU_HINH_MAC_DINH.TEN_TRUONG),
+      PHU_DE: sachVanBan(meta.PHU_DE, CAU_HINH_MAC_DINH.PHU_DE),
+      HOC_KY: sachVanBan(meta.HOC_KY, CAU_HINH_MAC_DINH.HOC_KY),
       HOC_KY_LOC: meta.HOC_KY_LOC || CAU_HINH_MAC_DINH.HOC_KY_LOC,
       NAM_HOC: meta.NAM_HOC || CAU_HINH_MAC_DINH.NAM_HOC,
       GUI_EMAIL: meta.GUI_EMAIL || CAU_HINH_MAC_DINH.GUI_EMAIL,
-      GHI_CHU: meta.GHI_CHU || CAU_HINH_MAC_DINH.GHI_CHU,
+      GHI_CHU: sachVanBan(meta.GHI_CHU, CAU_HINH_MAC_DINH.GHI_CHU),
       CAP_NHAT: meta.CAP_NHAT || '',
     },
     sheetUrl: 'https://docs.google.com/spreadsheets/d/' + SHEET_ID + '/edit',
