@@ -420,16 +420,22 @@ async function apiPost(action, data = {}){
   const body = new URLSearchParams({ action });
   if (TOKEN) body.append('token', TOKEN);
   Object.keys(data).forEach(k => body.append(k, typeof data[k] === 'object' ? JSON.stringify(data[k]) : data[k]));
-  return goiApi(CONFIG.SCRIPT_URL, { method: 'POST', body }, 60);
+  // Content-Type phải ĐÚNG dạng trơn (không kèm charset): Apps Script chỉ đọc
+  // body vào e.parameter khi gặp chính xác kiểu này, kèm ";charset=UTF-8" là mất sạch tham số.
+  return goiApi(CONFIG.SCRIPT_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  }, 60);
 }
 function xuLyKetQua(res, msgOk){
-  if (res && res.error === 'PHIEN_HET_HAN'){
+  if (res && (res.code === 'PHIEN_HET_HAN' || res.error === 'PHIEN_HET_HAN')){
     dangXuat(true);
     toast('err', 'Phiên đăng nhập hết hạn. Vui lòng đăng nhập lại.');
     return false;
   }
-  if (res && res.error){ toast('err', res.error); return false; }
-  if (msgOk) toast('ok', res.msg || msgOk);
+  if (res && res.error){ toast('err', suaFont(res.error)); return false; }
+  if (msgOk) toast('ok', suaFont(res.msg || msgOk));
   return true;
 }
 
@@ -439,14 +445,22 @@ async function dangNhap(){
   if (!pw){ hienLoiDangNhap('Vui lòng nhập mật khẩu.'); return; }
   $('loginBtn').disabled = true;
   try {
-    // Gửi mật khẩu trong body (POST) thay vì trên URL để không lọt vào log/lịch sử trình duyệt
-    let res = await apiPost('login', { pw });
-    // Bản triển khai cũ chỉ hiểu đăng nhập qua GET → thử lại để vẫn vào được ngay,
-    // không phải chờ cập nhật máy chủ.
-    if (res && res.error && /Không rõ yêu cầu|Thiếu tham số/i.test(suaFont(res.error))) {
-      res = await apiGet('login', { pw });
+    let res = null;
+    try { res = await apiPost('login', { pw }); } catch (e) { res = null; }
+
+    // Nếu máy chủ không hiểu yêu cầu (bản triển khai cũ chỉ đọc tham số trên URL,
+    // nên body POST bị bỏ qua) hoặc POST lỗi mạng → gửi lại bằng GET.
+    // Nhận biết bằng mã `code` chứ không dò nội dung tiếng Việt,
+    // vì nội dung trả về có thể bị lỗi bảng mã.
+    const canThuLai = !res || !res.code || res.code === 'UNKNOWN_ACTION' || res.code === 'NO_ACTION';
+    if (canThuLai) {
+      try { const res2 = await apiGet('login', { pw }); if (res2) res = res2; } catch (e) { /* giữ kết quả POST */ }
     }
-    if (res && res.error){ hienLoiDangNhap(res.error); return; }
+
+    if (!res) { hienLoiDangNhap('Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.'); return; }
+    if (res.error){ hienLoiDangNhap(res.error); return; }
+    if (!res.token){ hienLoiDangNhap('Máy chủ trả về dữ liệu không hợp lệ. Hãy chắc chắn đã Deploy phiên bản mới.'); return; }
+
     TOKEN = res.token;
     sessionStorage.setItem('ntb_admin_token', TOKEN);
     vaoBangDieuKhien(res.macDinh);

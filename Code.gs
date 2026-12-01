@@ -69,12 +69,14 @@ const GIOI_HAN_NGAY = 50000;    // hạn mức an toàn cho cả trường
 const MAT_KHAU_MAC_DINH = 'ntb2027';
 
 /**
- * Đổi giá trị này → lần đăng nhập kế tiếp hệ thống đưa mật khẩu về
- * MAT_KHAU_MAC_DINH đúng MỘT lần (dùng khi quên mật khẩu).
- * Sau khi đổi mật khẩu trong trang admin, giá trị này giữ nguyên nên
- * không bị đặt lại nữa.
+ * Mật khẩu mặc định ở trên là CỬA DỰ PHÒNG: luôn đăng nhập được cho tới khi
+ * bạn đổi mật khẩu lần đầu trong trang quản trị. Khi đó hệ thống tự đặt cờ
+ * DA_DOI_MAT_KHAU = 1 và mật khẩu mặc định hết hiệu lực.
+ * Quên mật khẩu: chạy hàm datLaiMatKhau() trong Apps Script (không cần deploy lại).
  */
-const PHIEN_BAN_MAT_KHAU = 'ntb2027-lan1';
+
+/** Phiên bản code — dùng để kiểm tra đã triển khai đúng bản chưa: ?action=version */
+const PHIEN_BAN = '2026-12-01.3';
 
 /* ========================= ROUTER CHÍNH ========================= */
 
@@ -120,14 +122,15 @@ function thamSo(e) {
 function doGet(e) {
   const p = thamSo(e);
   try {
+    if (p.action === 'version')   return json({ ok: true, phienBan: PHIEN_BAN });
     if (p.action === 'config')    return json(layCauHinhCongKhai());
     if (p.action === 'login')     return json(dangNhapAdmin(p.pw || ''));
     if (p.action === 'dashboard') return json(canBo(p.token, layDashboard));
     if (p.id)                     return json(traCuu(p.id, p.dob || ''));
-    return json({ error: 'Thiếu tham số truy vấn.' });
+    return json({ error: 'Thiếu tham số truy vấn.', code: 'NO_ACTION' });
   } catch (err) {
     console.error(err);
-    return json({ error: 'Hệ thống đang bận, vui lòng thử lại sau ít phút.' });
+    return json({ error: 'Hệ thống đang bận, vui lòng thử lại sau ít phút.', code: 'ERROR' });
   }
 }
 
@@ -145,11 +148,11 @@ function doPost(e) {
       case 'changePassword': return json(canBo(p.token, function () { return doiMatKhau(p.oldPw || '', p.newPw || ''); }));
       case 'gvcnSave':       return json(canBo(p.token, function () { return luuGvcn(p.text || ''); }));
       case 'xoaToanBoDiem':  return json(canBo(p.token, xoaToanBoDiem));
-      default: return json({ error: 'Không rõ yêu cầu.' });
+      default: return json({ error: 'Không rõ yêu cầu.', code: 'UNKNOWN_ACTION' });
     }
   } catch (err) {
     console.error(err);
-    return json({ error: 'Thao tác thất bại: ' + (err && err.message ? err.message : 'lỗi không xác định') });
+    return json({ error: 'Thao tác thất bại: ' + (err && err.message ? err.message : 'lỗi không xác định'), code: 'ERROR' });
   }
 }
 
@@ -468,32 +471,81 @@ function layCauHinhCongKhai() {
 
 /* ========================= 3) XÁC THỰC ADMIN ========================= */
 
+/**
+ * Cấp phiên đăng nhập mới.
+ * Mọi phản hồi đều kèm `code` bằng CHỮ KHÔNG DẤU để trình duyệt nhận biết
+ * chính xác nguyên nhân, không phụ thuộc nội dung tiếng Việt.
+ */
+function moPhienAdmin(macDinh) {
+  const token = Utilities.getUuid();
+  CacheService.getScriptCache().put('ADMTOK:' + token, '1', TOKEN_GIAY);
+  try { ghiNhatKy('Đăng nhập', 'Đăng nhập quản trị thành công', ''); } catch (e) {}
+  return { ok: true, token: token, macDinh: !!macDinh, code: 'OK' };
+}
+
+/**
+ * Đăng nhập quản trị.
+ *
+ * Quy tắc (đã sửa để không bao giờ tự khóa mình ngoài):
+ *   1. Đúng mật khẩu hiện tại  → vào, kể cả khi đang bị khóa.
+ *   2. Đúng mật khẩu mặc định  → vào + đặt lại mật khẩu hiện tại về mặc định,
+ *      CHỈ KHI chưa từng đổi mật khẩu. Đây là "cửa dự phòng" tạm thời.
+ *   3. Sai → đếm, quá 5 lần thì khóa 10 phút.
+ *
+ * Vì sao bỏ cách cũ: cách cũ dùng hằng số PHIEN_BAN_MAT_KHAU và lưu vào
+ * MK_VERSION. Hằng số đó TRÙNG với chính mật khẩu ('ntb2027') nên chỉ đặt lại
+ * được đúng lần đầu tiên; sau đó MK_VERSION luôn bằng hằng số → không bao giờ
+ * đặt lại nữa → quên mật khẩu là mất đường vào vĩnh viễn.
+ */
 function dangNhapAdmin(pwRaw) {
   const pw = String(pwRaw == null ? '' : pwRaw).trim();
   const cache = CacheService.getScriptCache();
   const props = PropertiesService.getScriptProperties();
 
-  // Sau khi cập nhật code: đưa mật khẩu đã lưu về mật khẩu mặc định đúng 1 lần.
-  // Người dùng đổi mật khẩu ở trang admin thì lần triển khai sau không bị đặt lại nữa.
-  if (props.getProperty('MK_VERSION') !== PHIEN_BAN_MAT_KHAU) {
-    props.setProperty('ADMIN_PASSWORD', MAT_KHAU_MAC_DINH);
-    props.setProperty('MK_VERSION', PHIEN_BAN_MAT_KHAU);
+  const hienTai = props.getProperty('ADMIN_PASSWORD') || MAT_KHAU_MAC_DINH;
+  const daDoiMatKhau = props.getProperty('DA_DOI_MAT_KHAU') === '1';
+
+  // 1) Mật khẩu hiện tại — luôn được vào, kể cả khi bộ đếm đang khóa
+  if (pw && pw === hienTai) {
     cache.remove('SAI_MK');
+    return moPhienAdmin(hienTai === MAT_KHAU_MAC_DINH);
   }
 
+  // 2) Mật khẩu mặc định — cửa dự phòng, tự tắt sau khi bạn đổi mật khẩu lần đầu
+  if (pw && !daDoiMatKhau && pw === MAT_KHAU_MAC_DINH) {
+    props.setProperty('ADMIN_PASSWORD', MAT_KHAU_MAC_DINH);
+    cache.remove('SAI_MK');
+    return moPhienAdmin(true);
+  }
+
+  // 3) Sai mật khẩu
   const soSai = Number(cache.get('SAI_MK') || '0');
-  if (soSai >= 5) return { error: 'Đã khóa tạm thời do nhập sai nhiều lần. Thử lại sau 10 phút.' };
-
-  const dung = props.getProperty('ADMIN_PASSWORD') || MAT_KHAU_MAC_DINH;
-  if (pw !== dung) {
-    cache.put('SAI_MK', String(soSai + 1), 600);
-    return { error: 'Mật khẩu không đúng.' };
+  if (soSai >= 5) {
+    return { error: 'Đã khóa tạm thời do nhập sai nhiều lần. Thử lại sau 10 phút.', code: 'LOCKED' };
   }
-  cache.remove('SAI_MK');
-  const token = Utilities.getUuid();
-  cache.put('ADMTOK:' + token, '1', TOKEN_GIAY);
-  ghiNhatKy('Đăng nhập', 'Đăng nhập quản trị thành công', '');
-  return { ok: true, token: token, macDinh: dung === MAT_KHAU_MAC_DINH };
+  cache.put('SAI_MK', String(soSai + 1), 600);
+  const conLai = 5 - soSai - 1;
+  return {
+    error: 'Mật khẩu không đúng.' + (conLai > 0 ? ' Còn ' + conLai + ' lần thử.' : ''),
+    code: 'WRONG_PASSWORD',
+  };
+}
+
+/**
+ * CHẠY TAY TRONG APPS SCRIPT KHI QUÊN MẬT KHẨU.
+ * Chọn hàm này ở thanh trên rồi bấm Run — không cần triển khai lại web app.
+ * Tác dụng: đặt mật khẩu về MAT_KHAU_MAC_DINH, xóa cờ "đã đổi mật khẩu"
+ * và mở khóa đăng nhập ngay lập tức.
+ */
+function datLaiMatKhau() {
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty('ADMIN_PASSWORD', MAT_KHAU_MAC_DINH);
+  props.deleteProperty('DA_DOI_MAT_KHAU');
+  props.deleteProperty('MK_VERSION');
+  CacheService.getScriptCache().remove('SAI_MK');
+  const msg = 'Đã đặt lại mật khẩu quản trị về: ' + MAT_KHAU_MAC_DINH + ' (đã mở khóa đăng nhập).';
+  Logger.log(msg);
+  return msg;
 }
 
 function kiemTraToken(token) {
@@ -501,18 +553,20 @@ function kiemTraToken(token) {
 }
 
 function canBo(token, fn) {
-  if (!kiemTraToken(token)) return { error: 'PHIEN_HET_HAN' };
+  if (!kiemTraToken(token)) return { error: 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.', code: 'PHIEN_HET_HAN' };
   return fn();
 }
 
 function doiMatKhau(oldPw, newPw) {
-  if (String(newPw).length < 6) return { error: 'Mật khẩu mới phải từ 6 ký tự trở lên.' };
+  if (String(newPw).length < 6) return { error: 'Mật khẩu mới phải từ 6 ký tự trở lên.', code: 'SHORT_PASSWORD' };
   const props = PropertiesService.getScriptProperties();
   const dung = props.getProperty('ADMIN_PASSWORD') || MAT_KHAU_MAC_DINH;
-  if (oldPw !== dung) return { error: 'Mật khẩu hiện tại không đúng.' };
+  if (oldPw !== dung) return { error: 'Mật khẩu hiện tại không đúng.', code: 'WRONG_PASSWORD' };
   props.setProperty('ADMIN_PASSWORD', newPw);
-  ghiNhatKy('Mật khẩu', 'Đổi mật khẩu quản trị', '');
-  return { ok: true, msg: 'Đã đổi mật khẩu admin.' };
+  // Từ đây mật khẩu mặc định KHÔNG còn dùng được nữa (đúng như bạn muốn: chỉ tạm thời)
+  props.setProperty('DA_DOI_MAT_KHAU', '1');
+  try { ghiNhatKy('Mật khẩu', 'Đổi mật khẩu quản trị', ''); } catch (e) {}
+  return { ok: true, msg: 'Đã đổi mật khẩu admin. Mật khẩu mặc định không còn hiệu lực.' };
 }
 
 /* ========================= 4) DASHBOARD ADMIN ========================= */
