@@ -9,5 +9,5 @@
      rồi upload lên GitHub là xong.
    ================================================================== */
 window.CAU_HINH = {
-  SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwHLQq8zV4cj59BDS1l9h8sAAqw4-wt7KPcmbxHPrFAvzm9_Fcl7V4uFDvTuws9kP_r/exec",
+  SCRIPT_URL: "https://script.google.com/macros/s/AKfycbzoSEKQvRleeR_dwchLtUk7VYjKvqY75958XBfAA70ILFCVJcgt7yqjOEi1C9wIqyPuxw/exec",
 };

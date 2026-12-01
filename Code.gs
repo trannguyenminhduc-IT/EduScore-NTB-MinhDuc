@@ -48,13 +48,13 @@ const TAB = {
 };
 
 const CAU_HINH_MAC_DINH = {
-  TEN_TRUONG:  'TrÆ°á»ng THCS Nguyá»…n ThÃ¡i BÃ¬nh',
-  PHU_DE:      'Cá»•ng tra cá»©u káº¿t quáº£ há»c táº­p',
-  HOC_KY:      'Há»c ká»³ 1 â€” NÄƒm há»c 2026-2027',
+  TEN_TRUONG:  'Truong THCS Nguyen Thai Binh',
+  PHU_DE:      'Cong tra cuu ket qua hoc tap',
+  HOC_KY:      'Hoc ky 1 - Nam hoc 2026-2027',
   HOC_KY_LOC:  'HK1',
   NAM_HOC:     '2026-2027',
   GUI_EMAIL:   'false',
-  GHI_CHU:     'MÃ£ Ä‘á»‹nh danh gá»“m cÃ¡c chá»¯ sá»‘ do giÃ¡o viÃªn chá»§ nhiá»‡m cung cáº¥p',
+  GHI_CHU:     'Ma dinh danh gom cac chu so do giao vien chu nhiem cung cap',
 };
 
 const CACHE_GIAY   = 600;  // bá»™ Ä‘á»‡m káº¿t quáº£ tra cá»©u: 10 phÃºt
