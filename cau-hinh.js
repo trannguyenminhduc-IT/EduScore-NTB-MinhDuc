@@ -36,11 +36,7 @@ window.CAU_HINH = {
     // Ã Â Æ Ä Å hoặc cặp "â€", "áº", "á»" đặc trưng của mojibake
     return /\u00C3|\u00C2|\u00C6|\u00C4|\u00C5|\u00E2\u20AC|\u00E1\u00BA|\u00E1\u00BB/.test(s);
   }
-  window.suaLoiFont = function(s){
-    s = String(s == null ? '' : s);
-    if (!s) return s;
-    // không có dấu hiệu mojibake → trả nguyên
-    if (!coDauHieuLoi(s)) return s;
+  function giaiMotLan(s){
     const bytes = [];
     for (let i = 0; i < s.length; i++){
       const b = thanhByte(s.charCodeAt(i));
@@ -53,11 +49,23 @@ window.CAU_HINH = {
       for (let i = 0; i < bytes.length; i += 4096){
         out += dec.decode(new Uint8Array(bytes.slice(i, i + 4096)), { stream: i + 4096 < bytes.length });
       }
-      if (out.indexOf('\uFFFD') >= 0) return s; // giải mã lỗi → giữ nguyên
-      if (coDauHieuLoi(out)) return s;
       return out;
     } catch (e){
       return s;
     }
+  }
+  window.suaLoiFont = function(s){
+    s = String(s == null ? '' : s);
+    if (!s || !coDauHieuLoi(s)) return s;
+    let cur = s;
+    // Chữa tối đa 2 lớp (dữ liệu có thể bị lỗi bảng mã 2 lần)
+    for (let lan = 0; lan < 2; lan++){
+      if (!coDauHieuLoi(cur)) break;
+      const moi = giaiMotLan(cur);
+      if (!moi || moi === cur) break;
+      if (moi.indexOf('\uFFFD') >= 0) break;   // giải mã lỗi → giữ nguyên lớp trước
+      cur = moi;
+    }
+    return cur;
   };
 })();

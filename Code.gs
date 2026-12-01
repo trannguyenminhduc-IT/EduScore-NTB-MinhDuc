@@ -169,16 +169,20 @@ function traCuu(idRaw, dobRaw) {
 
 function docDiemTong(ss, id, hocKyLoc, namHocLoc) {
   const rows = docSheet(ss, TAB.DIEM_TONG);
+  const hkLoc = chuanHoaHocKy(hocKyLoc);
+  const nhLoc = chuanHoaNamHoc(namHocLoc);
   const subjects = {};
   rows.forEach(function (r) {
-    if (!khopMa(layCot(r, 'MaDinhDanh', 6), id)) return;
-    const hk = layCot(r, 'HocKy', 4) || '';
-    if (hocKyLoc && hk && hk !== hocKyLoc) return;
-    const nh = layCot(r, 'NamHoc', 5) || '';
-    if (namHocLoc && nh && nh !== namHocLoc) return;
+    // Bảng cũ 10 cột (chưa có NamHoc) bị lệch 1 cột so với bảng 11 cột hiện tại
+    const coNamHoc = Number(r.__n || 11) >= 11;
+    if (!khopMa(layCot(r, 'MaDinhDanh', coNamHoc ? 6 : 5), id)) return;
+    const hk = chuanHoaHocKy(layCot(r, 'HocKy', 4));
+    if (hkLoc && hk && hk !== hkLoc) return;
+    const nh = coNamHoc ? chuanHoaNamHoc(layCot(r, 'NamHoc', 5)) : '';
+    if (nhLoc && nh && nh !== nhLoc) return;
     const mon = chuanHoaMon(layCot(r, 'Mon', 2)) || 'Khác';
-    const diem = layCot(r, 'DiemSo', 9) || '';
-    const loai = layCot(r, 'LoaiDiem', 8) || '';
+    const diem = layCot(r, 'DiemSo', coNamHoc ? 9 : 8) || '';
+    const loai = layCot(r, 'LoaiDiem', coNamHoc ? 8 : 7) || '';
     if (diem === '' && !loai) return;
     if (!subjects[mon]) subjects[mon] = [];
     subjects[mon].push({ loaiDiem: loai || 'Điểm', diemSo: diem });
@@ -484,12 +488,18 @@ function layDashboard() {
       if (iKhoi < 0) iKhoi = 0;
       if (iLop < 0) iLop = 1;
       if (iMon < 0) iMon = 2;
-      const vals = shDt.getRange(2, 1, shDt.getLastRow() - 1, lc).getDisplayValues();
+      // Chỉ đọc vùng chứa 3 cột Khoi/Lop/Mon thay vì toàn bộ bảng điểm
+      // (bảng vài chục nghìn dòng × 11 cột là nguyên nhân trang quản trị tải chậm).
+      const iMin = Math.min(iKhoi, iLop, iMon);
+      const iMax = Math.max(iKhoi, iLop, iMon);
+      const soCot = iMax - iMin + 1;
+      const vals = shDt.getRange(2, iMin + 1, shDt.getLastRow() - 1, soCot).getDisplayValues();
       for (let i = 0; i < vals.length; i++) {
-        const lop = String(vals[i][iLop] || '').trim();
-        const mon = String(vals[i][iMon] || '').trim();
+        const r = vals[i];
+        const lop = String(r[iLop - iMin] || '').trim();
+        const mon = String(r[iMon - iMin] || '').trim();
         if (!lop || !mon) continue;
-        khois[String(vals[i][iKhoi] || '').trim()] = 1;
+        khois[String(r[iKhoi - iMin] || '').trim()] = 1;
         lops[lop] = 1;
         lopMon[lop + '|' + mon] = 1;
       }
@@ -552,7 +562,7 @@ function napDiemTuFile(d) {
 
   const ss = moSheet();
   const meta = docMeta(ss);
-  const namHoc = String(d.namHoc || meta.NAM_HOC || CAU_HINH_MAC_DINH.NAM_HOC).trim();
+  const namHoc = chuanHoaNamHoc(d.namHoc || meta.NAM_HOC || CAU_HINH_MAC_DINH.NAM_HOC);
   const capNhat = Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'dd/MM/yyyy HH:mm');
   const hangMoi = [];
   const nhomThayThe = {}; // "lop|mon|hocKy" → 1
@@ -562,7 +572,7 @@ function napDiemTuFile(d) {
     const lop = String(it.lop || d.lop || '').trim();
     const mon = chuanHoaMon(String(it.mon || d.mon || ''));
     if (!lop || !mon) return;
-    const hocKy = String(it.hocKy || d.hocKy || 'HK1').trim();
+    const hocKy = chuanHoaHocKy(it.hocKy || d.hocKy || 'HK1') || 'HK1';
     nhomThayThe[lop + '|' + mon + '|' + hocKy + '|' + namHoc] = 1;
     (it.diem || []).forEach(function (x) {
       const diem = String(x.diemSo === undefined ? '' : x.diemSo).trim();
@@ -581,8 +591,8 @@ function napDiemTuFile(d) {
     const thay = nhomThayThe;
     vals = vals.filter(function (r) {
       // Dòng chưa ghi năm học được coi là của năm hiện hành
-      const nhRow = String(r[5] || '').trim() || namHoc;
-      const key = String(r[1]).trim() + '|' + String(r[2]).trim() + '|' + String(r[4]).trim() + '|' + nhRow;
+      const nhRow = chuanHoaNamHoc(String(r[5] || '').trim() || namHoc);
+      const key = String(r[1]).trim() + '|' + String(r[2]).trim() + '|' + chuanHoaHocKy(r[4]) + '|' + nhRow;
       return !thay[key];
     });
   }
@@ -1190,6 +1200,8 @@ function docSheet(ss, ten) {
       const i = cotLa[j];
       obj['__c' + i] = suaLoiFont(row[i] === undefined ? '' : String(row[i]).trim());
     }
+    // Số cột thật của bảng: dùng để nhận biết bảng cũ 10 cột (chưa có NamHoc)
+    obj.__n = row.length;
     return obj;
   });
 }
@@ -1317,6 +1329,8 @@ function bumpTheHe() {
 function chuanHoaNgay(s) {
   s = String(s || '').trim();
   if (!s) return '';
+  // Bỏ phần giờ nếu ô ngày sinh bị định dạng ngày + giờ ("05/03/2012 00:00:00", "2012-03-05T00:00:00")
+  s = s.split(/[T ]/)[0].trim();
   let m;
   if ((m = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})$/))) {
     return pad2(m[1]) + pad2(m[2]) + m[3];
@@ -1326,7 +1340,23 @@ function chuanHoaNgay(s) {
   }
   const digits = s.replace(/\D/g, '');
   if (digits.length === 6) return digits.slice(0, 4) + '20' + digits.slice(4); // dd/mm/yy → dd/mm/20yy
+  if (digits.length === 8) return digits;
   return digits;
+}
+
+/** Chuẩn hóa nhãn học kỳ: "Học kỳ 1", "hoc ki I", "HK1", "1" → "HK1" */
+function chuanHoaHocKy(v) {
+  const tho = String(v == null ? '' : v).trim();
+  if (!tho) return '';
+  const k = boDau(tho).toLowerCase().replace(/\s+/g, '');
+  if (/hk2|hocky2|hocki2|2$|ii$/.test(k)) return 'HK2';
+  if (/hk1|hocky1|hocki1|1$|i$/.test(k)) return 'HK1';
+  return tho;
+}
+
+/** Chuẩn hóa năm học: bỏ khoảng trắng, đổi gạch dài về gạch ngắn ("2026 – 2027" → "2026-2027") */
+function chuanHoaNamHoc(v) {
+  return String(v == null ? '' : v).replace(/\s+/g, '').replace(/[\u2013\u2014]/g, '-');
 }
 function pad2(x) { return String(x).padStart(2, '0'); }
 
@@ -1347,15 +1377,18 @@ function damBaoCotNamHoc(ss) {
   if (sh.getLastRow() === 0) return; // tab còn trống, để lúc ghi dữ liệu tạo header
 
   let lc = Math.max(sh.getLastColumn(), 1);
-  let header = sh.getRange(1, 1, 1, lc).getValues()[0].map(function (c) { return String(c || '').trim(); });
+  // Đọc tiêu đề qua tenCotChuan: tiêu đề bị lỗi bảng mã ("NÄƒm há»c") vẫn nhận đúng là NamHoc,
+  // tránh việc chèn thêm cột NamHoc lặp lại và làm lệch toàn bộ dữ liệu.
+  let header = sh.getRange(1, 1, 1, lc).getValues()[0].map(tenCotChuan);
 
-  // 1) Bảng cũ chưa có cột NamHoc → chèn vào đúng vị trí 6
+  // 1) Bảng cũ (≤10 cột) chưa có cột NamHoc → chèn vào đúng vị trí 6.
+  //    Bảng đã có ≥11 cột thì KHÔNG chèn (chỉ có thể là tiêu đề lạ), tránh làm lệch dữ liệu.
   let vuaChen = false;
-  if (header.indexOf('NamHoc') === -1) {
+  if (header.indexOf('NamHoc') === -1 && lc <= 10) {
     sh.insertColumnBefore(6);
     sh.getRange(1, 6).setValue('NamHoc');
     lc += 1;
-    header = sh.getRange(1, 1, 1, lc).getValues()[0].map(function (c) { return String(c || '').trim(); });
+    header = sh.getRange(1, 1, 1, lc).getValues()[0].map(tenCotChuan);
     vuaChen = true;
   }
 

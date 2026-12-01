@@ -884,25 +884,11 @@ function DEMO_DATA(id){
 
 /* ---------------- Khởi động ---------------- */
 (function init(){
-  document.title = `EduScore — Tra cứu kết quả học tập | ${CONFIG.SCHOOL_NAME}`;
-  $('schoolName').textContent = CONFIG.SCHOOL_NAME;
-  document.querySelector('footer .school').textContent = CONFIG.SCHOOL_NAME;
-  if (!CONFIG.SCRIPT_URL) $('demoChip').style.display = 'block';
-  // Phím Enter: xử lý ở cấp document để không bị "nuốt" khi ô nhập vừa được focus.
-  // (Trước đây gắn riêng cho từng ô nên có lúc Enter không ăn.)
-  document.addEventListener('keydown', function (e) {
-    if (e.key !== 'Enter' && e.keyCode !== 13) return;
-    const modal = $('verifyModal');
-    if (modal && modal.classList.contains('show')) {
-      e.preventDefault();
-      xacMinhVaTraCuu();
-      return;
-    }
-    if (document.activeElement === $('searchInput')) {
-      e.preventDefault();
-      performSearch();
-    }
-  }, true);
+  try { document.title = `EduScore — Tra cứu kết quả học tập | ${CONFIG.SCHOOL_NAME}`; } catch(e){}
+  const tenEl = $('schoolName'); if (tenEl) tenEl.textContent = CONFIG.SCHOOL_NAME;
+  const footerEl = document.querySelector('footer .school'); if (footerEl) footerEl.textContent = CONFIG.SCHOOL_NAME;
+  if (!CONFIG.SCRIPT_URL){ const dc = $('demoChip'); if (dc) dc.style.display = 'block'; }
+  // Phím Enter đã gắn trực tiếp trên ô nhập (onkeydown) để không bao giờ bị "nuốt".
 
   const vd = $('verifyDob');
   if (vd){
