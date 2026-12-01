@@ -60,7 +60,7 @@ const CAU_HINH_MAC_DINH = {
 const CACHE_GIAY   = 600;  // bộ đệm kết quả tra cứu: 10 phút
 const TOKEN_GIAY   = 6 * 3600; // phiên đăng nhập admin: 6 giờ
 const TRANH_GIAY   = 5;    // mỗi mã định danh nghỉ 5 giây giữa 2 lượt tra
-const GIOI_HAN_NGAY = 5000;
+const GIOI_HAN_NGAY = 50000; // hạn mức an toàn cho cả trường (trước đây 5000 dễ chặn oan)
 const MAT_KHAU_MAC_DINH = 'ntb2026'; // đổi ngay ở trang admin sau khi triển khai
 
 /* ========================= ROUTER CHÍNH ========================= */
@@ -87,10 +87,12 @@ function doPost(e) {
   const p = (e && e.parameter) || {};
   try {
     switch (p.action) {
+      case 'login':          return json(dangNhapAdmin(p.pw || ''));
       case 'registrySave':   return json(canBo(p.token, () => luuDanhMuc(anJson(p.data))));
       case 'registryDelete': return json(canBo(p.token, () => xoaDanhMuc(p.tabName, p.xoaTab === '1')));
       case 'configSave':     return json(canBo(p.token, () => luuCauHinh(anJson(p.data))));
       case 'syncNow':        return json(canBo(p.token, () => dongBoTatCa(true)));
+      case 'fixFont':        return json(canBo(p.token, () => ({ ok: true, msg: suaLoiFontToanBo() })));
       case 'napDiem':        return json(canBo(p.token, () => napDiemTuFile(anJson(p.data))));
       case 'changePassword': return json(canBo(p.token, () => doiMatKhau(p.oldPw || '', p.newPw || '')));
       case 'gvcnSave':       return json(canBo(p.token, () => luuGvcn(p.text || '')));
@@ -108,37 +110,43 @@ function doPost(e) {
 
 /* ========================= 1) TRA CỨU CÔNG KHAI ========================= */
 
+const THONG_BAO_SAI = 'Mã định danh hoặc ngày sinh không đúng. Nếu hồ sơ chưa có ngày sinh, vui lòng liên hệ giáo viên chủ nhiệm.';
+
 function traCuu(idRaw, dobRaw) {
   const id = normId(idRaw);
   if (!id) return { error: 'Vui lòng cung cấp mã định danh học sinh.' };
   if (!/^[\dA-Za-z]{8,20}$/.test(id)) return { error: 'Mã định danh không hợp lệ (thường gồm 10–12 chữ số).' };
 
-  const ss = moSheet();
-  const hosoRow = timHocSinhRaw(ss, id);
-  if (!hosoRow) return { error: 'Không tìm thấy học sinh với mã định danh này. Vui lòng liên hệ giáo viên chủ nhiệm.' };
-
-  const hoso = chuyenHosoProfile(ss, hosoRow);
-  const dobHs = chuanHoaNgay(hosoRow['NgaySinh'] || '');
+  // 1) Chưa nhập ngày sinh → yêu cầu xác minh. KHÔNG mở Sheet ở bước này:
+  //    vừa nhanh hơn hẳn, vừa không để lộ mã nào đang tồn tại trong hệ thống.
   const dobNhap = chuanHoaNgay(dobRaw || '');
-
-  // Bước xác minh: bắt buộc nhập ngày sinh trùng với hồ sơ
   if (!dobNhap) {
     return { ok: false, needVerify: true, message: 'Vui lòng nhập ngày sinh (dd/mm/yyyy) để xác minh.' };
   }
+
+  const ss = moSheet();
+  const hosoRow = timHocSinhRaw(ss, id);
+  const dobHs = hosoRow ? chuanHoaNgay(hosoRow['NgaySinh'] || '') : '';
   const cache = CacheService.getScriptCache();
-  if (dobHs && dobNhap !== dobHs) {
-    // Chỉ chặn khi nhập sai quá nhiều lần (tránh dò ngày sinh), không khóa oan người gõ đúng
-    const khoaSai = 'SAI_DOB:' + id;
+  const khoaSai = 'SAI_DOB:' + id;
+
+  // 2) Sai mã / hồ sơ thiếu ngày sinh / sai ngày sinh → DÙNG CHUNG một thông báo
+  //    (chống dò mã định danh; hồ sơ thiếu ngày sinh bị chặn hẳn — an toàn hơn là cho qua)
+  if (!hosoRow || !dobHs || dobNhap !== dobHs) {
     const soSai = Number(cache.get(khoaSai) || '0') + 1;
     cache.put(khoaSai, String(soSai), 600);
     if (soSai > 10) {
-      return { ok: false, needVerify: true, error: 'Bạn nhập sai ngày sinh quá nhiều lần. Vui lòng thử lại sau 10 phút hoặc liên hệ giáo viên chủ nhiệm.' };
+      return { ok: false, needVerify: true, error: 'Bạn nhập sai quá nhiều lần. Vui lòng thử lại sau 10 phút hoặc liên hệ giáo viên chủ nhiệm.' };
     }
-    return { ok: false, needVerify: true, error: 'Ngày sinh không khớp. Vui lòng kiểm tra lại.' };
+    return { ok: false, needVerify: true, error: THONG_BAO_SAI };
   }
-  if (!chongSpam(id)) return { error: 'Bạn tra cứu quá nhanh. Vui lòng đợi vài giây rồi thử lại.' };
-  cache.remove('SAI_DOB:' + id);
 
+  // 3) Đã xác minh đúng → chống spam rồi mới trả điểm
+  const loiSpam = chongSpam(id);
+  if (loiSpam) return { error: loiSpam };
+  cache.remove(khoaSai);
+
+  const hoso = chuyenHosoProfile(ss, hosoRow);
   const meta = docMeta(ss);
   const namHocLoc = meta.NAM_HOC || CAU_HINH_MAC_DINH.NAM_HOC;
   const hocKyLoc = meta.HOC_KY_LOC || CAU_HINH_MAC_DINH.HOC_KY_LOC;
@@ -163,16 +171,17 @@ function docDiemTong(ss, id, hocKyLoc, namHocLoc) {
   const rows = docSheet(ss, TAB.DIEM_TONG);
   const subjects = {};
   rows.forEach(function (r) {
-    if (normId(r['MaDinhDanh'] || '') !== id) return;
-    const hk = r['HocKy'] || '';
+    if (!khopMa(layCot(r, 'MaDinhDanh', 6), id)) return;
+    const hk = layCot(r, 'HocKy', 4) || '';
     if (hocKyLoc && hk && hk !== hocKyLoc) return;
-    const nh = r['NamHoc'] || '';
+    const nh = layCot(r, 'NamHoc', 5) || '';
     if (namHocLoc && nh && nh !== namHocLoc) return;
-    const mon = chuanHoaMon(suaLoiFont(r['Mon'])) || 'Khác';
-    const diem = r['DiemSo'] || '';
-    if (diem === '' && !(r['LoaiDiem'] || '')) return;
+    const mon = chuanHoaMon(layCot(r, 'Mon', 2)) || 'Khác';
+    const diem = layCot(r, 'DiemSo', 9) || '';
+    const loai = layCot(r, 'LoaiDiem', 8) || '';
+    if (diem === '' && !loai) return;
     if (!subjects[mon]) subjects[mon] = [];
-    subjects[mon].push({ loaiDiem: suaLoiFont(r['LoaiDiem']) || 'Điểm', diemSo: diem });
+    subjects[mon].push({ loaiDiem: loai || 'Điểm', diemSo: diem });
   });
   // Trả về theo đúng thứ tự môn chương trình (kể cả với dữ liệu cũ đã lưu)
   const sapXep = Object.keys(subjects).sort(function (a, b) {
@@ -185,7 +194,10 @@ function docDiemTong(ss, id, hocKyLoc, namHocLoc) {
 
 function timHocSinhRaw(ss, id) {
   const rows = docSheet(ss, TAB.HOSO);
-  return rows.filter(function (r) { return normId(r['MaDinhDanh'] || '') === id; })[0] || null;
+  for (let i = 0; i < rows.length; i++) {
+    if (khopMa(layCot(rows[i], 'MaDinhDanh', 0), id)) return rows[i];
+  }
+  return null;
 }
 
 function chuyenHosoProfile(ss, row) {
@@ -280,6 +292,9 @@ function luuGvcn(text) {
     const d = tachDongGvcn(line);
     if (d) dong.push([d.lop, d.gv, d.email, d.phone]);
   });
+  if (!dong.length) {
+    return { error: 'Không đọc được dòng nào hợp lệ. Mỗi dòng cần dạng: 8A1 | Tên giáo viên | email | số điện thoại' };
+  }
   sh.clearContents();
   sh.getRange(1, 1, 1, 4).setValues([['Lop', 'GVCN', 'Email', 'DienThoai']]);
   sh.getRange(1, 1, 1, 4).setFontWeight('bold').setBackground('#dbeafe');
@@ -344,9 +359,8 @@ function giaiUtf8(bytes) {
   }
   return out;
 }
-function suaLoiFont(s) {
-  s = String(s == null ? '' : s);
-  if (!s || !coDauHieuLoiFont(s)) return s;
+/** Giải một lượt: coi chuỗi là các byte Windows-1252 rồi đọc lại bằng UTF-8 */
+function giaiMotLanMojibake(s) {
   const bytes = [];
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);
@@ -359,11 +373,27 @@ function suaLoiFont(s) {
   try {
     const out = giaiUtf8(bytes);
     if (!out || out.indexOf('\uFFFD') >= 0) return s;
-    if (coDauHieuLoiFont(out)) return s;
     return out;
   } catch (e) {
     return s;
   }
+}
+
+/**
+ * Chữa chuỗi bị lỗi bảng mã. Chạy tối đa 2 lượt để xử lý cả trường hợp
+ * bị lỗi 2 lần liên tiếp (ví dụ "ToÃƒÂ¡n" → "ToÃ¡n" → "Toán").
+ */
+function suaLoiFont(s) {
+  s = String(s == null ? '' : s);
+  if (!s || !coDauHieuLoiFont(s)) return s;
+  let cur = s;
+  for (let lan = 0; lan < 2; lan++) {
+    if (!coDauHieuLoiFont(cur)) break;
+    const moi = giaiMotLanMojibake(cur);
+    if (!moi || moi === cur) break;
+    cur = moi;
+  }
+  return cur;
 }
 
 function sachVanBan(s, fallback) {
@@ -432,15 +462,48 @@ function doiMatKhau(oldPw, newPw) {
 function layDashboard() {
   const ss = moSheet();
   const dm = docDanhMuc(ss);
-  const dt = docSheet(ss, TAB.DIEM_TONG);
-  const hoso = docSheet(ss, TAB.HOSO);
   const meta = docMeta(ss);
-  // Thống kê lấy từ DIEM_TONG (bao gồm cả điểm nạp từ file, không chỉ tab GV)
-  const khois = {}, lops = {}, lopMon = {};
-  dt.forEach(function (r) {
-    if (!r['Lop'] || !r['Mon']) return;
-    khois[r['Khoi']] = 1; lops[r['Lop']] = 1; lopMon[r['Lop'] + '|' + r['Mon']] = 1;
-  });
+
+  // Thống kê được đệm 2 phút — tự mất hiệu lực mỗi khi dữ liệu thay đổi (CACHE_GEN tăng)
+  const props = PropertiesService.getScriptProperties();
+  const cache = CacheService.getScriptCache();
+  const khoaDash = 'DASH:' + (props.getProperty('CACHE_GEN') || '0');
+  let thongKe = null;
+  const daCo = cache.get(khoaDash);
+  if (daCo) { try { thongKe = JSON.parse(daCo); } catch (e) { thongKe = null; } }
+
+  if (!thongKe) {
+    // Đếm trực tiếp trên lưới thay vì dựng object cho từng dòng:
+    // bảng điểm vài chục nghìn dòng trước đây làm trang quản trị tải rất lâu.
+    const khois = {}, lops = {}, lopMon = {};
+    const shDt = ss.getSheetByName(TAB.DIEM_TONG);
+    if (shDt && shDt.getLastRow() > 1) {
+      const lc = Math.max(shDt.getLastColumn(), 1);
+      const head = shDt.getRange(1, 1, 1, lc).getDisplayValues()[0].map(tenCotChuan);
+      let iKhoi = head.indexOf('Khoi'), iLop = head.indexOf('Lop'), iMon = head.indexOf('Mon');
+      if (iKhoi < 0) iKhoi = 0;
+      if (iLop < 0) iLop = 1;
+      if (iMon < 0) iMon = 2;
+      const vals = shDt.getRange(2, 1, shDt.getLastRow() - 1, lc).getDisplayValues();
+      for (let i = 0; i < vals.length; i++) {
+        const lop = String(vals[i][iLop] || '').trim();
+        const mon = String(vals[i][iMon] || '').trim();
+        if (!lop || !mon) continue;
+        khois[String(vals[i][iKhoi] || '').trim()] = 1;
+        lops[lop] = 1;
+        lopMon[lop + '|' + mon] = 1;
+      }
+    }
+    const shHoso = ss.getSheetByName(TAB.HOSO);
+    thongKe = {
+      soKhoi: Object.keys(khois).length,
+      soLop: Object.keys(lops).length,
+      soMon: Object.keys(lopMon).length,
+      soHocSinh: shHoso ? Math.max(shHoso.getLastRow() - 1, 0) : 0,
+    };
+    try { cache.put(khoaDash, JSON.stringify(thongKe), 120); } catch (e) {}
+  }
+
   return {
     ok: true,
     danhMuc: dm,
@@ -466,12 +529,7 @@ function layDashboard() {
         return g.email || g.phone ? cot.join(' | ') : (l + ' - ' + (g.ten || ''));
       }).join('\n');
     })(),
-    thongKe: {
-      soKhoi: Object.keys(khois).length,
-      soLop: Object.keys(lops).length,
-      soMon: Object.keys(lopMon).length,
-      soHocSinh: hoso.length,
-    },
+    thongKe: thongKe,
   };
 }
 
@@ -505,7 +563,7 @@ function napDiemTuFile(d) {
     const mon = chuanHoaMon(String(it.mon || d.mon || ''));
     if (!lop || !mon) return;
     const hocKy = String(it.hocKy || d.hocKy || 'HK1').trim();
-    nhomThayThe[lop + '|' + mon + '|' + hocKy] = 1;
+    nhomThayThe[lop + '|' + mon + '|' + hocKy + '|' + namHoc] = 1;
     (it.diem || []).forEach(function (x) {
       const diem = String(x.diemSo === undefined ? '' : x.diemSo).trim();
       if (diem === '') return;
@@ -522,7 +580,9 @@ function napDiemTuFile(d) {
   if ((d.cheDo || 'thay') === 'thay') {
     const thay = nhomThayThe;
     vals = vals.filter(function (r) {
-      const key = String(r[1]).trim() + '|' + String(r[2]).trim() + '|' + String(r[4]).trim();
+      // Dòng chưa ghi năm học được coi là của năm hiện hành
+      const nhRow = String(r[5] || '').trim() || namHoc;
+      const key = String(r[1]).trim() + '|' + String(r[2]).trim() + '|' + String(r[4]).trim() + '|' + nhRow;
       return !thay[key];
     });
   }
@@ -695,7 +755,7 @@ function dongBoTatCa(ghiLog) {
     const dm = docDanhMuc(ss);
     let soTab = 0, loi = [];
     dm.forEach(function (r) {
-      const kq = dongBoBlock(ss, r['TabName']);
+      const kq = dongBoBlock(ss, r['TabName'], dm, r);
       if (kq && kq.error) loi.push(r['TabName'] + ': ' + kq.error); else soTab++;
     });
     layVaXoaDirty(); // mọi thay đổi đã được gộp
@@ -708,8 +768,8 @@ function dongBoTatCa(ghiLog) {
 }
 
 /** Gộp MỘT tab GV vào DIEM_TONG (giữ thứ tự khối → lớp → môn) */
-function dongBoBlock(ss, tabName) {
-  const dm = docDanhMuc(ss).filter(function (r) { return r['TabName'] === String(tabName); })[0];
+function dongBoBlock(ss, tabName, dmList, dmRow) {
+  const dm = dmRow || (dmList || docDanhMuc(ss)).filter(function (r) { return r['TabName'] === String(tabName); })[0];
   if (!dm) return { error: 'Không có trong danh mục' };
   const sh = ss.getSheetByName(tabName);
   if (!sh) return { error: 'Tab không tồn tại (đã bị đổi tên?)' };
@@ -727,12 +787,13 @@ function dongBoBlock(ss, tabName) {
     });
   });
 
-  // 2) Thay khối cũ của (Lop, Mon, HocKy) trong DIEM_TONG rồi sắp xếp lại toàn bộ
+  // 2) Thay khối cũ của (Lop, Mon, HocKy, NamHoc) trong DIEM_TONG rồi sắp xếp lại toàn bộ
   damBaoCotNamHoc(ss);
   const shDt = taoTabVoiHeader(ss, TAB.DIEM_TONG, ['Khoi', 'Lop', 'Mon', 'GiaoVien', 'HocKy', 'NamHoc', 'MaDinhDanh', 'HoTen', 'LoaiDiem', 'DiemSo', 'CapNhat']);
   let vals = shDt.getLastRow() > 1 ? shDt.getRange(2, 1, shDt.getLastRow() - 1, 11).getValues() : [];
   vals = vals.filter(function (r) {
-    return !(String(r[1]).trim() === dm['Lop'] && chuanHoaMon(String(r[2])) === monChuan && String(r[4]).trim() === dm['HocKy']);
+    const cungNam = !String(r[5] || '').trim() || String(r[5]).trim() === namHoc;
+    return !(cungNam && String(r[1]).trim() === dm['Lop'] && chuanHoaMon(String(r[2])) === monChuan && String(r[4]).trim() === dm['HocKy']);
   });
   vals = vals.concat(hangMoi).sort(soSanhHangDiem);
   shDt.clearContents();
@@ -786,6 +847,8 @@ function chuanHoaMon(raw) {
     'khoahoctunhien': 'Khoa học tự nhiên',
     'lichsuvadiali': 'Lịch sử và Địa lý',
     'lichsuvadialy': 'Lịch sử và Địa lý',
+    'lichsudiali': 'Lịch sử và Địa lý',
+    'lichsudialy': 'Lịch sử và Địa lý',
     'gdtc': 'Giáo dục thể chất',
     'giaoducthechat': 'Giáo dục thể chất',
     'giaoductheechat': 'Giáo dục thể chất',
@@ -800,7 +863,38 @@ function chuanHoaMon(raw) {
     'giaoduckinhtephapluat': 'Giáo dục kinh tế và pháp luật',
     'giaoduckinhtevaphapluat': 'Giáo dục kinh tế và pháp luật',
   };
-  return bang[k] || String(raw || '').trim();
+  if (bang[k]) return bang[k];
+  // Dự phòng: tên còn sót ký tự lỗi font (lệch 1 ký tự) → lấy tên gần nhất
+  const gan = timKhoaGan(k, bang);
+  return gan || String(raw || '').trim();
+}
+
+function khoangCachLevenshtein(a, b) {
+  const m = a.length, n = b.length;
+  if (Math.abs(m - n) > 1) return 99;
+  let prev = [], cur = [];
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    cur[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const thay = prev[j - 1] + (a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1);
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, thay);
+    }
+    const tmp = prev; prev = cur; cur = tmp;
+  }
+  return prev[n];
+}
+
+/** Tìm tên môn chuẩn gần nhất nếu chỉ lệch đúng 1 ký tự (chống lỗi font lẻ) */
+function timKhoaGan(k, bang) {
+  if (!k || k.length < 4) return '';
+  let ten = '', dTot = 2;
+  for (const key in bang) {
+    if (Math.abs(key.length - k.length) > 1) continue;
+    const d = khoangCachLevenshtein(k, key);
+    if (d < dTot) { dTot = d; ten = bang[key]; }
+  }
+  return dTot <= 1 ? ten : '';
 }
 
 /** Vị trí sắp xếp của một môn (môn lạ xếp sau cùng, giữ tên gốc) */
@@ -824,11 +918,18 @@ function soSanhHangDiem(a, b) {
 function docTabGiaoVien(sh) {
   const vals = sh.getDataRange().getDisplayValues();
   if (vals.length < 2) return [];
-  const headers = vals[0].map(function (c) { return suaLoiFont(String(c).trim()); });
-  const colMa = headers.indexOf('MaDinhDanh');
+  // Chuẩn hoá tiêu đề: "Mã định danh" / "MÃ£ Ä‘á»‹nh danh" / "MaDinhDanh" đều hiểu như nhau
+  const headers = vals[0].map(function (c) { return tenCotChuan(c); });
+  let colMa = headers.indexOf('MaDinhDanh');
   const colTen = headers.indexOf('HoTen');
   const colNs = headers.indexOf('NgaySinh');
-  if (colMa === -1) return [];
+  // Không nhận ra tiêu đề → dùng cột đầu tiên (đúng mẫu sổ điểm), tránh mất sạch dữ liệu
+  if (colMa === -1) colMa = 0;
+  // Các cột thông tin (không phải đầu điểm) — tránh sinh ra "loại điểm" rác
+  const KHONG_PHAI_DIEM = {
+    STT: 1, Khoi: 1, Lop: 1, Mon: 1, GiaoVien: 1, Email: 1, TabName: 1,
+    HocKy: 1, SoHS: 1, NamHoc: 1, CapNhat: 1, CapNhatCuoi: 1, GhiChu: 1,
+  };
   const items = [];
   for (let i = 1; i < vals.length; i++) {
     const ma = normId(vals[i][colMa]);
@@ -836,13 +937,14 @@ function docTabGiaoVien(sh) {
     const diem = [];
     headers.forEach(function (h, c) {
       if (!h || c === colMa || c === colTen || c === colNs) return;
-      const v = String(vals[i][c]).trim();
+      if (KHONG_PHAI_DIEM[h]) return;
+      const v = String(vals[i][c] || '').trim();
       if (v !== '') diem.push({ loaiDiem: h, diemSo: v });
     });
     items.push({
       ma: ma,
-      hoTen: colTen >= 0 ? suaLoiFont(String(vals[i][colTen]).trim()) : '',
-      ngaySinh: colNs >= 0 ? String(vals[i][colNs]).trim() : '',
+      hoTen: colTen >= 0 ? suaLoiFont(String(vals[i][colTen] || '').trim()) : '',
+      ngaySinh: colNs >= 0 ? String(vals[i][colNs] || '').trim() : '',
       diem: diem,
     });
   }
@@ -924,6 +1026,7 @@ function laTabGiaoVien(ss, name) {
 
 /** CHẠY MỘT LẦN duy nhất khi bắt đầu: tạo tab mẫu, mật khẩu admin, trigger tự động */
 function caiDatHeThong() {
+  xoaCoCauTruc(); // buộc kiểm tra lại cấu trúc cột sau khi cài đặt
   const ss = moSheet();
   const props = PropertiesService.getScriptProperties();
   if (!props.getProperty('ADMIN_PASSWORD')) props.setProperty('ADMIN_PASSWORD', MAT_KHAU_MAC_DINH);
@@ -1022,18 +1125,71 @@ function khoaTabQuanTri(ss) {
 }
 
 
+/* ------------------------------------------------------------------
+   ĐỌC SHEET AN TOÀN
+   Tên cột được chuẩn hoá trước khi dùng làm khoá: "Môn", "MÃ´n", "MON",
+   "Điểm số"... đều quy về cùng một tên chuẩn. Nhờ vậy dữ liệu bị lỗi
+   bảng mã ở dòng tiêu đề không còn làm mất toàn bộ bảng điểm.
+   ------------------------------------------------------------------ */
+const COT_CHUAN = {
+  stt: 'STT', khoi: 'Khoi', lop: 'Lop', mon: 'Mon', giaovien: 'GiaoVien',
+  email: 'Email', tabname: 'TabName', hocky: 'HocKy', sohs: 'SoHS',
+  capnhatcuoi: 'CapNhatCuoi', ghichu: 'GhiChu', namhoc: 'NamHoc',
+  madinhdanh: 'MaDinhDanh', hoten: 'HoTen', loaidiem: 'LoaiDiem',
+  diemso: 'DiemSo', capnhat: 'CapNhat', ngaysinh: 'NgaySinh', gvcn: 'GVCN',
+  dienthoai: 'DienThoai', sodienthoai: 'DienThoai', sdt: 'DienThoai',
+  khoa: 'Khoa', giatri: 'GiaTri', thoigian: 'ThoiGian', hanhdong: 'HanhDong',
+  chitiet: 'ChiTiet', sodong: 'SoDong', nguoi: 'Nguoi',
+};
+const TEN_COT_CHUAN = {};
+Object.keys(COT_CHUAN).forEach(function (k) { TEN_COT_CHUAN[COT_CHUAN[k]] = 1; });
+
+/** "Môn" / "MÃ´n" / "MON" / "Điểm số" → tên cột chuẩn; không nhận ra thì giữ nguyên */
+function tenCotChuan(raw) {
+  const s = suaLoiFont(String(raw == null ? '' : raw).replace(/^\uFEFF/, '').replace(/\u00A0/g, ' ').trim());
+  const k = boDau(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+  return COT_CHUAN[k] || s;
+}
+
+/** Lấy giá trị theo tên cột, tự lùi về đúng vị trí nếu tiêu đề không đọc được */
+function layCot(r, ten, viTri) {
+  const v = r[ten];
+  if (v !== undefined && v !== '') return v;
+  const p = r['__c' + viTri];
+  return (p === undefined || p === null) ? (v || '') : p;
+}
+
+/** So khớp mã định danh, chấp nhận trường hợp Sheet lưu dạng số làm mất số 0 đầu */
+function khopMa(a, b) {
+  const x = normId(a), y = normId(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const kx = x.replace(/^0+/, ''), ky = y.replace(/^0+/, '');
+  return !!kx && kx === ky;
+}
+
 function docSheet(ss, ten) {
   const sh = ss.getSheetByName(ten);
   if (!sh) return [];
   const giaTri = sh.getDataRange().getDisplayValues();
   if (giaTri.length < 2) return [];
-  const dau = giaTri[0].map(function (c) { return String(c).trim(); });
+  const dau = giaTri[0].map(function (c, i) { return tenCotChuan(c) || ('cot' + i); });
+
+  // Chỉ những cột có tiêu đề "lạ" mới cần thêm khoá dự phòng theo vị trí
+  const cotLa = [];
+  dau.forEach(function (k, i) { if (!TEN_COT_CHUAN[k]) cotLa.push(i); });
+
   return giaTri.slice(1).map(function (row) {
     const obj = {};
-    dau.forEach(function (cot, i) {
-      const v = row[i] === undefined ? '' : String(row[i]).trim();
-      obj[cot || ('cot' + i)] = suaLoiFont(v);
-    });
+    for (let i = 0; i < row.length; i++) {
+      const v = suaLoiFont(row[i] === undefined ? '' : String(row[i]).trim());
+      const k = dau[i] || ('cot' + i);
+      if (obj[k] === undefined) obj[k] = v;   // tiêu đề trùng nhau: giữ cột đầu tiên
+    }
+    for (let j = 0; j < cotLa.length; j++) {
+      const i = cotLa[j];
+      obj['__c' + i] = suaLoiFont(row[i] === undefined ? '' : String(row[i]).trim());
+    }
     return obj;
   });
 }
@@ -1127,18 +1283,26 @@ function taoTabVoiHeader(ss, ten, header) {
 
 function normId(s) { return String(s || '').replace(/\s+/g, '').toUpperCase(); }
 
+/**
+ * Chống spam tra cứu. Trả về chuỗi lỗi (rỗng = được phép tra).
+ * - Mỗi mã định danh nghỉ TRANH_GIAY giây giữa 2 lượt.
+ * - Hạn mức ngày đếm chung toàn trường, đặt cao để không chặn oan học sinh.
+ */
 function chongSpam(id) {
   const cache = CacheService.getScriptCache();
-  if (cache.get('LAN:' + id)) return false;
+  if (cache.get('LAN:' + id)) return 'Bạn vừa tra cứu mã này. Vui lòng đợi vài giây rồi thử lại.';
   cache.put('LAN:' + id, '1', TRANH_GIAY);
+
+  // Gói cả ngày + số lượt vào 1 property để chỉ tốn 1 lần đọc và 1 lần ghi
   const props = PropertiesService.getScriptProperties();
   const homNay = Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'yyyyMMdd');
-  const ngayCu = props.getProperty('NGAY_DEM') || '';
-  let so = Number(props.getProperty('SO_LUOT') || '0');
-  if (ngayCu !== homNay) { so = 0; props.setProperty('NGAY_DEM', homNay); }
+  const goi = String(props.getProperty('DEM_LUOT') || '');
+  const phan = goi.split(':');
+  let so = (phan[0] === homNay) ? (Number(phan[1]) || 0) : 0;
   so++;
-  props.setProperty('SO_LUOT', String(so));
-  return so <= GIOI_HAN_NGAY;
+  props.setProperty('DEM_LUOT', homNay + ':' + so);
+  if (so > GIOI_HAN_NGAY) return 'Hệ thống đã đạt giới hạn tra cứu trong ngày. Vui lòng thử lại sau 0 giờ.';
+  return '';
 }
 
 /** Tăng "thế hệ" bộ đệm → mọi kết quả tra cứu cũ mất hiệu lực ngay */
@@ -1186,25 +1350,30 @@ function damBaoCotNamHoc(ss) {
   let header = sh.getRange(1, 1, 1, lc).getValues()[0].map(function (c) { return String(c || '').trim(); });
 
   // 1) Bảng cũ chưa có cột NamHoc → chèn vào đúng vị trí 6
+  let vuaChen = false;
   if (header.indexOf('NamHoc') === -1) {
     sh.insertColumnBefore(6);
     sh.getRange(1, 6).setValue('NamHoc');
     lc += 1;
     header = sh.getRange(1, 1, 1, lc).getValues()[0].map(function (c) { return String(c || '').trim(); });
+    vuaChen = true;
   }
 
-  // 2) Điền năm học hiện hành cho những dòng còn trống (giữ nguyên dữ liệu đã có)
-  const cotNamHoc = header.indexOf('NamHoc') + 1;
-  const lr = sh.getLastRow();
-  if (cotNamHoc > 0 && lr >= 2) {
-    const rng = sh.getRange(2, cotNamHoc, lr - 1, 1);
-    const vals = rng.getValues();
-    const def = metaNamHoc(ss);
-    let changed = false;
-    for (let i = 0; i < vals.length; i++) {
-      if (!String(vals[i][0] || '').trim()) { vals[i][0] = def; changed = true; }
+  // 2) Điền năm học hiện hành cho dòng còn trống — CHỈ ngay sau khi vừa chèn cột.
+  //    (Trước đây đọc toàn bộ cột NamHoc ở mọi request → rất chậm với bảng lớn.)
+  if (vuaChen) {
+    const cotNamHoc = header.indexOf('NamHoc') + 1;
+    const lr = sh.getLastRow();
+    if (cotNamHoc > 0 && lr >= 2) {
+      const rng = sh.getRange(2, cotNamHoc, lr - 1, 1);
+      const vals = rng.getValues();
+      const def = metaNamHoc(ss);
+      let changed = false;
+      for (let i = 0; i < vals.length; i++) {
+        if (!String(vals[i][0] || '').trim()) { vals[i][0] = def; changed = true; }
+      }
+      if (changed) rng.setValues(vals);
     }
-    if (changed) rng.setValues(vals);
   }
 
   // 3) Thiếu cột CapNhat ở cuối → bổ sung, không ghi đè cột đang có
@@ -1217,17 +1386,18 @@ function damBaoCotNamHoc(ss) {
 function damBaoCotGvcn(ss) {
   const sh = ss.getSheetByName(TAB.GVCN);
   if (!sh) return;
+  if (sh.getLastRow() === 0) return;
   let lc = sh.getLastColumn();
   if (lc < 4) {
     sh.insertColumnsAfter(Math.max(lc, 1), 4 - lc);
     lc = 4;
   }
   const headers = ['Lop', 'GVCN', 'Email', 'DienThoai'];
-  for (let i = 0; i < 4; i++) {
-    const h = String(sh.getRange(1, i + 1).getValue() || '').trim();
-    if (h !== headers[i]) sh.getRange(1, i + 1).setValue(headers[i]);
-  }
-  sh.getRange(1, 1, 1, 4).setFontWeight('bold').setBackground('#dbeafe');
+  const hienTai = sh.getRange(1, 1, 1, 4).getValues()[0].map(function (c) { return String(c || '').trim(); });
+  let canSua = false;
+  for (let i = 0; i < 4; i++) if (hienTai[i] !== headers[i]) canSua = true;
+  // Chỉ ghi khi thật sự sai (trước đây luôn tô đậm + tô màu ở mọi request)
+  if (canSua) sh.getRange(1, 1, 1, 4).setValues([headers]).setFontWeight('bold').setBackground('#dbeafe');
 }
 
 function docGvcnChiTiet(ss) {
@@ -1389,14 +1559,31 @@ function chuanHoaTen(s) { return String(s || '').trim().toLowerCase().replace(/\
 
 /* ========================= MO SHEET + DAM BAO COT ========================= */
 
+/* Kiểm tra/nâng cấp cấu trúc cột chỉ chạy tối đa 1 lần / 30 phút.
+   Trước đây việc này chạy ở MỌI request → mỗi thao tác admin phải chờ
+   thêm vài giây ghi/đọc Sheet, đó là nguyên nhân trang quản trị bị chậm. */
+const SCHEMA_CO_KEY = 'SCHEMA_OK_V4';
+const SCHEMA_CO_GIAY = 1800;
+
+function xoaCoCauTruc() {
+  try { CacheService.getScriptCache().remove(SCHEMA_CO_KEY); } catch (e) {}
+}
+
 function moSheet() {
   if (!SHEET_ID || SHEET_ID.indexOf('DAN_SHEET_ID') === 0) {
     throw new Error('Chưa cấu hình SHEET_ID trong Code.gs');
   }
   const ss = SpreadsheetApp.openById(SHEET_ID);
-  ss.getSheets();
-  try { damBaoCotNamHoc(ss); } catch (e) {}
-  try { damBaoCotGvcn(ss); } catch (e) {}
+  try {
+    const cache = CacheService.getScriptCache();
+    if (!cache.get(SCHEMA_CO_KEY)) {
+      damBaoCotNamHoc(ss);
+      damBaoCotGvcn(ss);
+      cache.put(SCHEMA_CO_KEY, '1', SCHEMA_CO_GIAY);
+    }
+  } catch (e) {
+    console.error('Kiểm tra cấu trúc cột: ' + e);
+  }
   return ss;
 }
 
@@ -1410,4 +1597,121 @@ function json(obj) {
 function anJson(s) {
   try { return typeof s === 'string' ? JSON.parse(s || '{}') : (s || {}); }
   catch (e) { return {}; }
+}
+
+/* ========================= CÔNG CỤ CHẨN ĐOÁN / SỬA LỖI FONT ========================= */
+
+/**
+ * CHẠY TAY MỘT LẦN khi thấy dữ liệu trong Sheet bị "sai font" (mojibake).
+ * Quét các cột chữ của mọi tab, chữa lại rồi ghi đè giá trị đã sửa.
+ * Sau khi chạy, mở Sheet sẽ thấy cột Môn / Họ tên hiển thị đúng tiếng Việt.
+ */
+function suaLoiFontToanBo() {
+  const ss = moSheet();
+  const KHO = [
+    [TAB.DANH_MUC,  ['Khoi', 'Lop', 'Mon', 'GiaoVien', 'TabName', 'GhiChu']],
+    [TAB.DIEM_TONG, ['Mon', 'GiaoVien', 'HoTen', 'LoaiDiem']],
+    [TAB.HOSO,      ['HoTen', 'Lop', 'GVCN']],
+    [TAB.GVCN,      ['GVCN']],
+    [TAB.META,      ['GiaTri']],
+  ];
+  let tongSua = 0;
+  const chiTiet = [];
+
+  KHO.forEach(function (cap) {
+    const sh = ss.getSheetByName(cap[0]);
+    if (!sh || sh.getLastRow() < 2) { chiTiet.push(cap[0] + ': bỏ qua'); return; }
+    const lc = Math.max(sh.getLastColumn(), 1);
+    const head = sh.getRange(1, 1, 1, lc).getDisplayValues()[0].map(tenCotChuan);
+    const cotSua = [];
+    cap[1].forEach(function (ten) {
+      const i = head.indexOf(ten);
+      if (i >= 0) cotSua.push(i);
+    });
+    if (!cotSua.length) { chiTiet.push(cap[0] + ': không thấy cột cần sửa'); return; }
+
+    const rng = sh.getRange(2, 1, sh.getLastRow() - 1, lc);
+    const vals = rng.getValues();
+    let sua = 0;
+    for (let i = 0; i < vals.length; i++) {
+      for (let j = 0; j < cotSua.length; j++) {
+        const c = cotSua[j];
+        const cu = vals[i][c];
+        if (typeof cu !== 'string' || !cu) continue;
+        const moi = suaLoiFont(cu);
+        if (moi !== cu) { vals[i][c] = moi; sua++; }
+      }
+    }
+    if (sua) { rng.setValues(vals); tongSua += sua; }
+    chiTiet.push(cap[0] + ': ' + sua + ' ô');
+  });
+
+  bumpTheHe();
+  const msg = 'Đã chữa ' + tongSua + ' ô lỗi bảng mã — ' + chiTiet.join(' • ');
+  try { ghiNhatKy('Sửa font', msg, tongSua); } catch (e) {}
+  console.log(msg);
+  return msg;
+}
+
+/**
+ * CHẠY TAY khi cần kiểm tra hệ thống: ghi báo cáo vào tab CHAN_DOAN
+ * (tiêu đề các tab, số dòng, 10 giá trị cột Môn đầu tiên và cách hệ thống hiểu).
+ */
+function chanDoanHeThong() {
+  const ss = moSheet();
+  const dong = [];
+  const them = function (s) { dong.push([s]); };
+
+  them('CHẨN ĐOÁN HỆ THỐNG — ' + Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'dd/MM/yyyy HH:mm'));
+  them('');
+
+  [TAB.DANH_MUC, TAB.DIEM_TONG, TAB.HOSO, TAB.GVCN, TAB.META].forEach(function (ten) {
+    const sh = ss.getSheetByName(ten);
+    if (!sh) { them('X ' + ten + ': KHÔNG CÓ TAB'); them(''); return; }
+    const lc = Math.max(sh.getLastColumn(), 1);
+    const head = sh.getRange(1, 1, 1, lc).getDisplayValues()[0];
+    them('* ' + ten + ' — ' + Math.max(sh.getLastRow() - 1, 0) + ' dòng');
+    them('   Tiêu đề gốc  : ' + head.join(' | '));
+    them('   Hệ thống hiểu: ' + head.map(tenCotChuan).join(' | '));
+    them('');
+  });
+
+  const meta = docMeta(ss);
+  them('* META: NAM_HOC=' + (meta.NAM_HOC || '(trống)') +
+       ' • HOC_KY_LOC=' + (meta.HOC_KY_LOC || '(trống)') +
+       ' • CAP_NHAT=' + (meta.CAP_NHAT || '(trống)'));
+  them('');
+
+  const shDt = ss.getSheetByName(TAB.DIEM_TONG);
+  if (shDt && shDt.getLastRow() > 1) {
+    const lc = Math.max(shDt.getLastColumn(), 1);
+    const head = shDt.getRange(1, 1, 1, lc).getDisplayValues()[0].map(tenCotChuan);
+    let iMon = head.indexOf('Mon');
+    if (iMon < 0) iMon = 2;
+    const soDong = Math.min(10, shDt.getLastRow() - 1);
+    const mau = shDt.getRange(2, iMon + 1, soDong, 1).getDisplayValues();
+    them('* ' + soDong + ' giá trị cột Môn đầu tiên (gốc → sau khi chữa → tên chuẩn):');
+    mau.forEach(function (r) {
+      const goc = String(r[0] || '');
+      const sua = suaLoiFont(goc);
+      them('   "' + goc + '"  ->  "' + sua + '"  ->  "' + chuanHoaMon(sua) + '"');
+    });
+  }
+
+  const sh = ss.getSheetByName('CHAN_DOAN') || ss.insertSheet('CHAN_DOAN');
+  sh.clearContents();
+  sh.getRange(1, 1, dong.length, 1).setValues(dong);
+  sh.setColumnWidth(1, 600);
+  console.log(dong.map(function (r) { return r[0]; }).join('\n'));
+  return 'Đã ghi báo cáo vào tab CHAN_DOAN (mở Google Sheet để xem).';
+}
+
+/**
+ * CHẠY TAY để thử tra cứu đúng một học sinh, xem hệ thống trả về gì.
+ * Ví dụ: thuTraCuu('012345678901', '05/03/2012')
+ */
+function thuTraCuu(ma, ngaySinh) {
+  const kq = traCuu(ma, ngaySinh);
+  console.log(JSON.stringify(kq, null, 2));
+  return kq;
 }

@@ -229,6 +229,17 @@ footer{text-align:center;padding:18px;font-size:11.5px;color:var(--slate-400)}
       </div>
     </div>
 
+    <!-- Công cụ vận hành -->
+    <div class="card">
+      <h2>🛠️ Công cụ vận hành</h2>
+      <div class="sub">Dùng khi dữ liệu hiển thị sai (cột Môn bị lỗi font, thiếu điểm) hoặc cần cập nhật lên trang tra cứu ngay.</div>
+      <div class="form-actions">
+        <button class="btn btn-primary" id="btnDongBo" onclick="dongBoNgay()">Đồng bộ ngay</button>
+        <button class="btn btn-outline" id="btnSuaFont" onclick="suaFontToanBo()">Sửa lỗi font trong Sheet</button>
+        <span class="help" id="congCuHelp"></span>
+      </div>
+    </div>
+
     <!-- Vùng nguy hiểm -->
     <div class="card" style="border-color:#fecaca">
       <h2 style="color:var(--red-600)">🗑️ Vùng thao tác nguy hiểm</h2>
@@ -383,24 +394,38 @@ let toastTimer = null;
 function toast(type, msg){
   const t = $('toast');
   t.className = 'toast show ' + (type==='err' ? 'err' : type==='info' ? 'info' : 'ok');
-  t.textContent = msg;
+  // suaFont: nếu máy chủ trả về chuỗi bị lỗi bảng mã thì chữa ngay khi hiển thị
+  t.textContent = suaFont(msg);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(()=>{ t.className='toast'; }, 3200);
+}
+
+/* Gọi API có giới hạn thời gian — tránh treo vô hạn khi Apps Script phản hồi chậm */
+function goiApi(url, opt, giayCho){
+  const ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  const hen = setTimeout(function(){ if (ctl) ctl.abort(); }, (giayCho || 30) * 1000);
+  const xong = function(){ clearTimeout(hen); };
+  const tuyChon = Object.assign({}, opt || {});
+  if (ctl) tuyChon.signal = ctl.signal;
+  return fetch(url, tuyChon)
+    .then(function(r){
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    })
+    .then(function(j){ xong(); return j; }, function(e){ xong(); throw e; });
 }
 
 /* ================= GỌI API (kèm chế độ demo) ================= */
 async function apiGet(action, params = {}){
   if (!CONFIG.SCRIPT_URL) return demoApi(action, params, null);
   const q = new URLSearchParams(Object.assign({ action }, params));
-  const r = await fetch(`${CONFIG.SCRIPT_URL}?${q}`);
-  return r.json();
+  return goiApi(`${CONFIG.SCRIPT_URL}?${q}`, null, 30);
 }
 async function apiPost(action, data = {}){
   if (!CONFIG.SCRIPT_URL) return demoApi(action, null, data);
   const body = new URLSearchParams({ action, token: TOKEN });
   Object.keys(data).forEach(k => body.append(k, typeof data[k] === 'object' ? JSON.stringify(data[k]) : data[k]));
-  const r = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', body });
-  return r.json();
+  return goiApi(CONFIG.SCRIPT_URL, { method: 'POST', body }, 60);
 }
 function xuLyKetQua(res, msgOk){
   if (res && res.error === 'PHIEN_HET_HAN'){
@@ -419,7 +444,8 @@ async function dangNhap(){
   if (!pw){ hienLoiDangNhap('Vui lòng nhập mật khẩu.'); return; }
   $('loginBtn').disabled = true;
   try {
-    const res = await apiGet('login', { pw });
+    // Gửi mật khẩu trong body (POST) thay vì trên URL để không lọt vào log/lịch sử trình duyệt
+    const res = await apiPost('login', { pw });
     if (res && res.error){ hienLoiDangNhap(res.error); return; }
     TOKEN = res.token;
     sessionStorage.setItem('ntb_admin_token', TOKEN);
@@ -430,7 +456,7 @@ async function dangNhap(){
     $('loginBtn').disabled = false;
   }
 }
-function hienLoiDangNhap(msg){ const el = $('loginErr'); el.textContent = msg; el.classList.add('show'); }
+function hienLoiDangNhap(msg){ const el = $('loginErr'); el.textContent = suaFont(msg); el.classList.add('show'); }
 function dangXuat(heThong){
   TOKEN = null;
   sessionStorage.removeItem('ntb_admin_token');
@@ -448,12 +474,16 @@ function vaoBangDieuKhien(macDinh){
 
 /* ================= TẢI DỮ LIỆU ================= */
 async function taiDuLieu(){
+  // Hiện trạng thái đang tải để người dùng biết hệ thống vẫn đang làm việc
+  ['stKhoi', 'stLop', 'stMon', 'stHS'].forEach(id => datText(id, '…'));
   let d;
   try {
     d = await apiGet('dashboard', { token: TOKEN });
   } catch (e){
     console.error(e);
-    toast('err', 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại (F5).');
+    ['stKhoi', 'stLop', 'stMon', 'stHS'].forEach(id => datText(id, '0'));
+    const hetGio = e && e.name === 'AbortError';
+    toast('err', hetGio ? 'Máy chủ phản hồi quá lâu. Vui lòng thử lại (F5).' : 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại (F5).');
     return;
   }
   if (!xuLyKetQua(d)) return;
@@ -698,6 +728,46 @@ async function luuGvcn(){
     }
   } catch(e){ console.error(e); toast('err','Không kết nối được máy chủ.'); }
   finally { $('btnGvcn').disabled = false; }
+}
+
+/* ================= CÔNG CỤ VẬN HÀNH ================= */
+async function dongBoNgay(){
+  const btn = $('btnDongBo');
+  btn.disabled = true;
+  datText('congCuHelp', 'Đang đồng bộ các tab giáo viên…');
+  try {
+    const res = await apiPost('syncNow', {});
+    if (xuLyKetQua(res)) {
+      datText('congCuHelp', suaFont((res && res.msg) || 'Đã đồng bộ.'));
+      await taiDuLieu();
+    } else {
+      datText('congCuHelp', '');
+    }
+  } catch(e){
+    console.error(e);
+    datText('congCuHelp', '');
+    toast('err', 'Không kết nối được máy chủ.');
+  } finally { btn.disabled = false; }
+}
+
+async function suaFontToanBo(){
+  if (!confirm('Quét toàn bộ Sheet và chữa các ô bị lỗi bảng mã (cột Môn, Họ tên…)?\nNên sao lưu Sheet trước khi chạy.')) return;
+  const btn = $('btnSuaFont');
+  btn.disabled = true;
+  datText('congCuHelp', 'Đang quét và sửa, vui lòng đợi…');
+  try {
+    const res = await apiPost('fixFont', {});
+    if (xuLyKetQua(res)) {
+      datText('congCuHelp', suaFont((res && res.msg) || 'Đã sửa xong.'));
+      await taiDuLieu();
+    } else {
+      datText('congCuHelp', '');
+    }
+  } catch(e){
+    console.error(e);
+    datText('congCuHelp', '');
+    toast('err', 'Không kết nối được máy chủ.');
+  } finally { btn.disabled = false; }
 }
 
 /* ================= XÓA TOÀN BỘ ĐIỂM ================= */
@@ -1408,6 +1478,7 @@ async function demoApi(action, getParams, postData){
   if (action === 'login') return { ok:true, token:'demo-token', macDinh:true };
   if (action === 'dashboard') return Object.assign({ ok:true }, demoData);
   if (action === 'syncNow'){ demoData.meta.CAP_NHAT = new Date().toLocaleString('vi-VN'); return { ok:true, msg:'(Demo) Đã đồng bộ ' + demoData.danhMuc.length + ' tab.' }; }
+  if (action === 'fixFont') return { ok:true, msg:'(Demo) Đã quét và sửa lỗi font.' };
   if (action === 'configSave'){
     Object.assign(demoData.meta, parse(postData.data));
     return { ok:true, msg:'(Demo) Đã lưu cấu hình.' };

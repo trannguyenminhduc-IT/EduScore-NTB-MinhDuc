@@ -239,6 +239,8 @@ body{
 .btn:active{transform:translateY(1px)}
 .btn-primary{background:linear-gradient(135deg,var(--blue-600),var(--blue-700));color:#fff;box-shadow:0 4px 14px -4px rgba(37,99,235,.5)}
 .btn-outline{background:#fff;color:var(--blue-700);border:2px solid var(--blue-500)}
+.btn-ghost{background:var(--slate-100);color:var(--slate-700);border:2px solid transparent}
+.btn-ghost:hover{background:var(--slate-200);filter:none}
 .btn:hover{filter:brightness(1.06)}
 .btn svg{width:17px;height:17px}
 
@@ -307,7 +309,8 @@ footer .disclaimer{font-size:11.5px;color:var(--slate-400);margin-top:10px;font-
       <div class="input-shell">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
         <input id="searchInput" type="text" inputmode="numeric" autocomplete="off"
-               enterkeyhint="search" placeholder="Ví dụ: 032012345678" maxlength="20">
+               enterkeyhint="search" placeholder="Ví dụ: 032012345678" maxlength="20"
+               onkeydown="if(event.key==='Enter'||event.keyCode===13){event.preventDefault();performSearch();}">
       </div>
       <button id="searchBtn" onclick="performSearch()">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
@@ -366,7 +369,9 @@ footer .disclaimer{font-size:11.5px;color:var(--slate-400);margin-top:10px;font-
   <div class="modal-card">
     <h3>🔐 Xác minh học sinh</h3>
     <p>Vui lòng nhập <b>ngày sinh</b> của học sinh (dd/mm/yyyy) để xem kết quả.</p>
-    <input type="text" id="verifyDob" placeholder="VD: 05/03/2012" inputmode="numeric" autocomplete="off" maxlength="10">
+    <input type="text" id="verifyDob" placeholder="VD: 05/03/2012" inputmode="numeric" autocomplete="off" maxlength="10"
+           enterkeyhint="done"
+           onkeydown="if(event.key==='Enter'||event.keyCode===13){event.preventDefault();xacMinhVaTraCuu();}">
     <div class="modal-actions">
       <button class="btn btn-ghost" onclick="dongModalXacMinh()">Hủy</button>
       <button class="btn btn-primary" onclick="xacMinhVaTraCuu()">Xác nhận</button>
@@ -512,6 +517,7 @@ function chuanHoaMonJs(raw){
     'gdcd':'Giáo dục công dân','giaoduccongdan':'Giáo dục công dân','congnghe':'Công nghệ',
     'tinhoc':'Tin học','khtn':'Khoa học tự nhiên','khoahoctunhien':'Khoa học tự nhiên',
     'lichsuvadiali':'Lịch sử và Địa lý','lichsuvadialy':'Lịch sử và Địa lý',
+    'lichsudiali':'Lịch sử và Địa lý','lichsudialy':'Lịch sử và Địa lý',
     'gdtc':'Giáo dục thể chất','giaoducthechat':'Giáo dục thể chất','giaoductheechat':'Giáo dục thể chất',
     'nghethuat':'Nghệ thuật','amnhac':'Nghệ thuật','mithuat':'Nghệ thuật',
     'hdtn':'Hoạt động trải nghiệm','hoatdongtrainghiem':'Hoạt động trải nghiệm',
@@ -560,7 +566,9 @@ function renderResult(payload){
   $('badges').innerHTML = badges.map(([i,t,cls]) =>
     `<span class="badge ${cls||''}">${i} ${esc(t)}</span>`).join('');
 
-  $('updatedText').textContent = 'Dữ liệu sẽ được cập nhật ngày đầu tháng.';
+  $('updatedText').textContent = payload.capNhat
+    ? suaFont(payload.capNhat)
+    : 'Dữ liệu sẽ được cập nhật ngày đầu tháng.';
 
   // 2) Lưới môn học — GỘP TRÙNG TÊN MÔN (dữ liệu cũ/SMIS ghi khác nhau) rồi sắp theo thứ tự chương trình
   const grid = $('subjectGrid'); grid.innerHTML = '';
@@ -596,7 +604,7 @@ function renderResult(payload){
       const est = estimateSubjectAvg(items);
       if (est){
          const c = classifyScore(est.value.toFixed(1));
-         if (c && c.cls === 'r') coMonDo = true;
+         if (est.value < 3.5) coMonDo = true; // ngưỡng phải thi lại theo TT 22/2021
          const title = est.official
           ? 'Điểm TB môn chính thức theo sổ điểm SMIS'
           : (est.duCot
@@ -641,26 +649,29 @@ function renderResult(payload){
       }
     });
 
-    const rows = NHAN_CHUAN.map(nhan => {
-      const it = theoNhan[nhan];
-      if (!it || String(it.diemSo ?? '').trim() === ''){
+    const rows = (function () {
+      function veDong(nhan, it) {
+        if (!it || String(it.diemSo ?? '').trim() === '') {
+          return `<div class="score-row">
+            <span class="score-kind">${esc(nhan)}</span>
+            <span class="score-val n"></span>
+          </div>`;
+        }
+        const c = giaTriHienThi(name, it.diemSo);
+        if (!c) {
+          return `<div class="score-row">
+            <span class="score-kind">${esc(nhan)}</span>
+            <span class="score-val n"></span>
+          </div>`;
+        }
         return `<div class="score-row">
           <span class="score-kind">${esc(nhan)}</span>
-          <span class="score-val n"></span>
+          <span class="score-val ${c.cls}">${esc(c.label)}</span>
         </div>`;
       }
-      const c = giaTriHienThi(name, it.diemSo);
-      if (!c){
-        return `<div class="score-row">
-          <span class="score-kind">${esc(nhan)}</span>
-          <span class="score-val n"></span>
-        </div>`;
-      }
-      return `<div class="score-row">
-        <span class="score-kind">${esc(nhan)}</span>
-        <span class="score-val ${c.cls}">${esc(c.label)}</span>
-      </div>`;
-    }).join('');
+      // Đúng 6 dòng chuẩn theo Thông tư 22 (TB HK1/TB cả năm đã hiển thị ở chip TBM)
+      return NHAN_CHUAN.map(nhan => veDong(nhan, theoNhan[nhan])).join('');
+    })();
 
     grid.insertAdjacentHTML('beforeend', `
       <div class="subject-card">
@@ -695,6 +706,20 @@ function renderResult(payload){
 /* ---------------- Luồng tra cứu ---------------- */
 let lastQuery = '';
 let pendingPayload = null;
+
+/* Gọi API có giới hạn thời gian. Máy chủ Apps Script có lúc phản hồi rất chậm;
+   nếu không có timeout thì nút "Xác nhận" sẽ quay mãi và mọi lần bấm sau bị bỏ qua. */
+function goiApi(url, giayCho){
+  const ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  const hen = setTimeout(function(){ if (ctl) ctl.abort(); }, (giayCho || 25) * 1000);
+  const xong = function(){ clearTimeout(hen); };
+  return fetch(url, ctl ? { signal: ctl.signal } : undefined)
+    .then(function(r){
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    })
+    .then(function(j){ xong(); return j; }, function(e){ xong(); throw e; });
+}
 
 function performSearch(){
   const input = $('searchInput');
@@ -733,14 +758,25 @@ function dongModalXacMinh(){
   $('verifyModal').classList.remove('show');
 }
 let dangXacMinh = false;
+
+/* Nhận ngày sinh người dùng gõ theo nhiều kiểu: 05/03/2012, 5/3/2012, 05032012 */
+function chuanHoaNgayNhap(s){
+  const d = String(s || '').replace(/\D/g, '');
+  if (d.length !== 8) return '';
+  const ngay = Number(d.slice(0, 2)), thang = Number(d.slice(2, 4));
+  if (ngay < 1 || ngay > 31 || thang < 1 || thang > 12) return '';
+  return d.slice(0, 2) + '/' + d.slice(2, 4) + '/' + d.slice(4);
+}
+
 function xacMinhVaTraCuu(){
-  const dob = $('verifyDob').value.trim();
-  if (!/^\d{2}\/\d{2}\/\d{4}$/.test(dob)){
-    $('verifyErr').textContent = 'Vui lòng nhập đủ ngày sinh 8 chữ số (dd/mm/yyyy).';
+  const dob = chuanHoaNgayNhap($('verifyDob').value);
+  if (!dob){
+    $('verifyErr').textContent = 'Ngày sinh chưa đúng. Vui lòng nhập dạng dd/mm/yyyy, ví dụ 05/03/2012.';
     $('verifyErr').style.display = 'block';
     $('verifyDob').focus();
     return;
   }
+  $('verifyDob').value = dob;
   if (!pendingPayload || !lastQuery){ dongModalXacMinh(); return; }
   if (dangXacMinh) return;
   dangXacMinh = true;
@@ -761,13 +797,22 @@ function xacMinhVaTraCuu(){
     return;
   }
 
+  const nutXacNhan = document.querySelector('#verifyModal .btn-primary');
+  const chuCu = nutXacNhan ? nutXacNhan.textContent : '';
+  const khoaNut = function(dangCho){
+    if (!nutXacNhan) return;
+    nutXacNhan.disabled = !!dangCho;
+    nutXacNhan.textContent = dangCho ? 'Đang kiểm tra…' : (chuCu || 'Xác nhận');
+  };
+  khoaNut(true);
+
   // Máy chủ xác minh ngày sinh và chỉ trả bảng điểm khi khớp
-  fetch(`${CONFIG.SCRIPT_URL}?id=${encodeURIComponent(lastQuery)}&dob=${encodeURIComponent(dob)}`)
-    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+  goiApi(`${CONFIG.SCRIPT_URL}?id=${encodeURIComponent(lastQuery)}&dob=${encodeURIComponent(dob)}`, 25)
     .then(payload => {
       dangXacMinh = false;
+      khoaNut(false);
       if (!payload || payload.ok === false || payload.error){
-        $('verifyErr').textContent = suaFont((payload && payload.error) || 'Ngày sinh không khớp. Vui lòng kiểm tra lại.');
+        $('verifyErr').textContent = suaFont((payload && payload.error) || 'Mã định danh hoặc ngày sinh không đúng. Vui lòng kiểm tra lại.');
         $('verifyErr').style.display = 'block';
         return;
       }
@@ -776,8 +821,12 @@ function xacMinhVaTraCuu(){
     })
     .catch(err => {
       dangXacMinh = false;
+      khoaNut(false);
       console.error(err);
-      $('verifyErr').textContent = 'Không kết nối được máy chủ. Kiểm tra mạng và thử lại.';
+      const hetGio = err && err.name === 'AbortError';
+      $('verifyErr').textContent = hetGio
+        ? 'Máy chủ phản hồi quá lâu. Vui lòng bấm "Xác nhận" lại.'
+        : 'Không kết nối được máy chủ. Kiểm tra mạng và thử lại.';
       $('verifyErr').style.display = 'block';
     });
 }
@@ -787,14 +836,16 @@ function fetchData(id){
   if (!CONFIG.SCRIPT_URL){
     return new Promise(resolve => setTimeout(() => resolve(DEMO_DATA(id)), 900));
   }
-  return fetch(`${CONFIG.SCRIPT_URL}?id=${encodeURIComponent(id)}`)
-    .then(r => { if (!r.ok) throw new Error('HTTP '+r.status); return r.json(); });
+  return goiApi(`${CONFIG.SCRIPT_URL}?id=${encodeURIComponent(id)}`, 25);
 }
 
 function resetToSearch(){
   $('result').style.display = 'none';
   $('searchInput').value = '';
   lastQuery = '';
+  pendingPayload = null;
+  dangXacMinh = false;
+  hideStatus();
   $('searchInput').focus();
   window.scrollTo({top:0, behavior:'smooth'});
 }
@@ -837,10 +888,24 @@ function DEMO_DATA(id){
   $('schoolName').textContent = CONFIG.SCHOOL_NAME;
   document.querySelector('footer .school').textContent = CONFIG.SCHOOL_NAME;
   if (!CONFIG.SCRIPT_URL) $('demoChip').style.display = 'block';
-  $('searchInput').addEventListener('keydown', e => { if (e.key === 'Enter') performSearch(); });
+  // Phím Enter: xử lý ở cấp document để không bị "nuốt" khi ô nhập vừa được focus.
+  // (Trước đây gắn riêng cho từng ô nên có lúc Enter không ăn.)
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' && e.keyCode !== 13) return;
+    const modal = $('verifyModal');
+    if (modal && modal.classList.contains('show')) {
+      e.preventDefault();
+      xacMinhVaTraCuu();
+      return;
+    }
+    if (document.activeElement === $('searchInput')) {
+      e.preventDefault();
+      performSearch();
+    }
+  }, true);
+
   const vd = $('verifyDob');
   if (vd){
-    vd.addEventListener('keydown', e => { if (e.key === 'Enter') xacMinhVaTraCuu(); });
     vd.addEventListener('input', () => {
       let d = vd.value.replace(/\D/g,'').slice(0,8);
       if (d.length > 4) d = d.slice(0,2) + '/' + d.slice(2,4) + '/' + d.slice(4);
