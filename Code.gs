@@ -42,6 +42,7 @@ const TAB = {
   META:      'META',
   GVCN:      'GVCN',       // Lop|GVCN|Email|DienThoai
   NHAT_KY:   'NHAT_KY',
+  THONG_KE:  'THONG_KE',   // Báo cáo truy cập theo tháng (cho Ban giám hiệu)
 };
 
 /* Tiêu đề cột dùng chung — trước đây mảng này bị chép lại ở 6 chỗ */
@@ -49,7 +50,11 @@ const HEADER_DIEM     = ['Khoi', 'Lop', 'Mon', 'GiaoVien', 'HocKy', 'NamHoc', 'M
 const HEADER_DANH_MUC = ['STT', 'Khoi', 'Lop', 'Mon', 'GiaoVien', 'Email', 'TabName', 'HocKy', 'SoHS', 'CapNhatCuoi', 'GhiChu'];
 const HEADER_HOSO     = ['MaDinhDanh', 'HoTen', 'NgaySinh', 'Lop', 'GVCN'];
 const HEADER_GVCN     = ['Lop', 'GVCN', 'Email', 'DienThoai'];
-const HEADER_NHAT_KY  = ['ThoiGian', 'HanhDong', 'ChiTiet', 'SoDong', 'Nguoi'];
+
+/* Nhật ký: ghi cả tên + lớp học sinh để tra cứu lại khi cần */
+const HEADER_NHAT_KY  = ['ThoiGian', 'HanhDong', 'MaDinhDanh', 'HoTen', 'Lop', 'ChiTiet', 'Nguoi'];
+/* Báo cáo tháng: mỗi tháng 1 dòng */
+const HEADER_THONG_KE = ['Thang', 'LuotTraCuu', 'SoHocSinh', 'LuotDangNhap', 'CapNhat'];
 
 const CAU_HINH_MAC_DINH = {
   TEN_TRUONG:  'Trường THCS Nguyễn Thái Bình',
@@ -76,7 +81,7 @@ const MAT_KHAU_MAC_DINH = 'ntb2027';
  */
 
 /** Phiên bản code — dùng để kiểm tra đã triển khai đúng bản chưa: ?action=version */
-const PHIEN_BAN = '2026-12-01.3';
+const PHIEN_BAN = '2026-12-02.1';
 
 /* ========================= ROUTER CHÍNH ========================= */
 
@@ -148,6 +153,10 @@ function doPost(e) {
       case 'changePassword': return json(canBo(p.token, function () { return doiMatKhau(p.oldPw || '', p.newPw || ''); }));
       case 'gvcnSave':       return json(canBo(p.token, function () { return luuGvcn(p.text || ''); }));
       case 'xoaToanBoDiem':  return json(canBo(p.token, xoaToanBoDiem));
+      case 'baoCaoRefresh':  return json(canBo(p.token, function () {
+        const ds = capNhatBaoCaoThang(moSheet(), true);
+        return { ok: true, baoCao: ds, msg: 'Đã cập nhật báo cáo: ' + ds.length + ' tháng.' };
+      }));
       default: return json({ error: 'Không rõ yêu cầu.', code: 'UNKNOWN_ACTION' });
     }
   } catch (err) {
@@ -194,6 +203,13 @@ function traCuu(idRaw, dobRaw) {
   if (loiSpam) return { error: loiSpam };
   cache.remove(khoaSai);
 
+  // Ghi nhật ký lượt tra cứu: có mã, tên và lớp để nhà trường đối chiếu khi cần
+  ghiNhatKy('Tra cứu', 'Học sinh tra cứu điểm', {
+    ma: id,
+    hoTen: suaLoiFont(hosoRow['HoTen'] || ''),
+    lop: String(hosoRow['Lop'] || '').trim(),
+  });
+
   const meta = docMeta(ss);
   const namHocLoc = meta.NAM_HOC || CAU_HINH_MAC_DINH.NAM_HOC;
   const hocKyLoc = meta.HOC_KY_LOC || CAU_HINH_MAC_DINH.HOC_KY_LOC;
@@ -239,7 +255,10 @@ function docDiemTong(ss, id, hocKyLoc, namHocLoc) {
     while (j + 1 < cacDong.length && cacDong[j + 1] === cacDong[j] + 1) j++;
     const batDau = cacDong[i];
     const soDong = cacDong[j] - batDau + 1;
-    const vals = sh.getRange(batDau, 1, soDong, tieuDe.soCot).getDisplayValues();
+    // getValues (giá trị thật) thay vì getDisplayValues (giá trị hiển thị):
+    // nếu cột điểm lỡ bị định dạng ngày, giá trị hiển thị là "08/01/1900" nhưng
+    // giá trị thật vẫn là 8.5 → trang tra cứu luôn hiện đúng điểm.
+    const vals = sh.getRange(batDau, 1, soDong, tieuDe.soCot).getValues();
     for (let k = 0; k < vals.length; k++) {
       const r = taoDong(vals[k], tieuDe.dau, tieuDe.cotLa);
       const coNamHoc = Number(r.__n || 11) >= 11;
@@ -248,7 +267,9 @@ function docDiemTong(ss, id, hocKyLoc, namHocLoc) {
       const nh = coNamHoc ? chuanHoaNamHoc(layCot(r, 'NamHoc', 5)) : '';
       if (nhLoc && nh && nh !== nhLoc) continue;
       const mon = chuanHoaMon(layCot(r, 'Mon', 2)) || 'Khác';
-      const diem = layCot(r, 'DiemSo', coNamHoc ? 9 : 8) || '';
+      // Đọc ô điểm từ giá trị thật + khôi phục nếu ô đó bị Sheets lưu thành ngày
+      const iDiem = tieuDe.dau.indexOf('DiemSo') >= 0 ? tieuDe.dau.indexOf('DiemSo') : (coNamHoc ? 9 : 8);
+      const diem = giaTriO(vals[k][iDiem], true) || layCot(r, 'DiemSo', coNamHoc ? 9 : 8) || '';
       const loai = layCot(r, 'LoaiDiem', coNamHoc ? 8 : 7) || '';
       if (diem === '' && !loai) continue;
       if (!subjects[mon]) subjects[mon] = [];
@@ -357,9 +378,15 @@ function luuGvcn(text) {
   sh.getRange(2, 1, dong.length, 4).setValues(dong);
   sh.setFrozenRows(1);
   __GVCN_MAP = null; // bỏ bộ đệm trong bộ nhớ để lần đọc sau thấy dữ liệu mới
+  // Điền ngay cột GVCN trong HOSO để danh sách chủ nhiệm có tác dụng tức thì
+  const soHs = capNhatGvcnChoHoso(ss);
   bumpTheHe();
-  ghiNhatKy('GVCN', 'Cập nhật danh sách giáo viên chủ nhiệm', dong.length);
-  return { ok: true, msg: 'Đã lưu danh sách GVCN cho ' + dong.length + ' lớp.', soLop: dong.length };
+  ghiNhatKy('GVCN', 'Cập nhật danh sách giáo viên chủ nhiệm cho ' + dong.length + ' lớp (đã điền ' + soHs + ' hồ sơ)', { soDong: dong.length });
+  return {
+    ok: true,
+    msg: 'Đã lưu danh sách GVCN cho ' + dong.length + ' lớp và điền vào ' + soHs + ' hồ sơ học sinh.',
+    soLop: dong.length,
+  };
 }
 
 /** Xóa toàn bộ điểm (tab DIEM_TONG) — giữ lại hồ sơ học sinh */
@@ -631,6 +658,7 @@ function layDashboard() {
     sheetUrl: 'https://docs.google.com/spreadsheets/d/' + SHEET_ID + '/edit',
     gvcnText: gvcnText,
     thongKe: thongKe,
+    baoCao: capNhatBaoCaoThang(ss, false),
   };
 }
 
@@ -1049,36 +1077,124 @@ function soSanhHangDiem(a, b) {
 }
 
 /** Đọc 1 tab GV: cột MaDinhDanh|HoTen(|NgaySinh)|các cột điểm (tên cột = loại điểm) */
+/* Các cột thông tin trong tab GV (không phải đầu điểm) — tránh sinh "loại điểm" rác */
+const COT_THONG_TIN = {
+  STT: 1, Khoi: 1, Lop: 1, Mon: 1, GiaoVien: 1, Email: 1, TabName: 1,
+  HocKy: 1, SoHS: 1, NamHoc: 1, CapNhat: 1, CapNhatCuoi: 1, GhiChu: 1,
+};
+
+/** Danh sách cột đầu điểm thật sự trong tab GV (1-based) */
+function cacCotDiem(headers, colMa, colTen, colNs) {
+  const out = [];
+  headers.forEach(function (h, c) {
+    if (!h || c === colMa || c === colTen || c === colNs) return;
+    if (COT_THONG_TIN[h]) return;
+    out.push(c + 1);
+  });
+  return out;
+}
+
+/**
+ * Ô điểm bị Google Sheets lưu thành NGÀY (gõ "8.8" bị hiểu là 8/8) → trả lại "8.8".
+ *
+ * Đây là cách khôi phục dữ liệu đã bị hỏng: điểm luôn nằm trong 0–10, nên nếu
+ * một ô điểm lại là ngày thì gần như chắc chắn nó được sinh ra từ chuỗi "D.M"
+ * (ngày = phần nguyên, tháng = phần thập phân). Ví dụ:
+ *   8.8  → 08/08/2026 → trả lại "8.8"
+ *   8.10 → 08/10/2026 → trả lại "8.10"
+ *   10.5 → 10/05/2026 → trả lại "10.5"
+ * Ngày > 10 không thể là điểm nên bỏ qua (trả null).
+ */
+function diemTuNgay(v) {
+  if (Object.prototype.toString.call(v) !== '[object Date]') return null;
+  const ngay = v.getDate(), thang = v.getMonth() + 1;
+  if (ngay < 1 || ngay > 10) return null;
+  if (thang < 1 || thang > 12) return null;
+  return ngay + '.' + thang;
+}
+
+/** Chuyển một ô thành chuỗi, có xử lý riêng cho cột điểm */
+function giaTriO(v, laCotDiem) {
+  if (v === undefined || v === null) return '';
+  if (Object.prototype.toString.call(v) === '[object Date]') {
+    if (laCotDiem) {
+      const diem = diemTuNgay(v);
+      if (diem) return diem;
+    }
+    try { return Utilities.formatDate(v, 'Asia/Ho_Chi_Minh', 'dd/MM/yyyy'); } catch (e) { return ''; }
+  }
+  return String(v).trim();
+}
+
+/** Có ô điểm nào đang bị lưu dưới dạng NGÀY không? (để chữa định dạng) */
+function coDiemKieuNgay(vals, cotDiem) {
+  for (let i = 1; i < vals.length; i++) {
+    for (let k = 0; k < cotDiem.length; k++) {
+      if (Object.prototype.toString.call(vals[i][cotDiem[k] - 1]) === '[object Date]') return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Cột điểm có đang mang ĐỊNH DẠNG ngày không?
+ * Trường hợp này khác với ô kiểu ngày: giá trị vẫn là số 8.5 nhưng Sheet hiển thị
+ * thành 08/01/1900. Kiểm tra 1 lần cho mỗi tab rồi ghi nhớ 6 giờ để không làm
+ * chậm các lần đồng bộ sau.
+ */
+function coDinhDangNgay(sh, cotDiem, soDong) {
+  if (!cotDiem.length || soDong < 1) return false;
+  const cache = CacheService.getScriptCache();
+  const khoa = 'FMT:' + sh.getName();
+  if (cache.get(khoa)) return false;
+  try {
+    const c1 = Math.min.apply(null, cotDiem);
+    const c2 = Math.max.apply(null, cotDiem);
+    const fmts = sh.getRange(2, c1, soDong, c2 - c1 + 1).getNumberFormats();
+    for (let i = 0; i < fmts.length; i++) {
+      for (let j = 0; j < fmts[i].length; j++) {
+        if (/[dy]/i.test(String(fmts[i][j] || ''))) return true;
+      }
+    }
+    try { cache.put(khoa, '1', 21600); } catch (e) {}
+    return false;
+  } catch (e) {
+    return false; // không đọc được định dạng thì bỏ qua, không làm hỏng việc đọc điểm
+  }
+}
+
 function docTabGiaoVien(sh) {
-  const vals = sh.getDataRange().getDisplayValues();
+  // Đọc GIÁ TRỊ THẬT (getValues) chứ không phải giá trị hiển thị: nhờ vậy ô điểm
+  // đang bị định dạng ngày vẫn đọc ra được số gốc và khôi phục lại đúng điểm.
+  let vals = sh.getDataRange().getValues();
   if (vals.length < 2) return [];
   // Chuẩn hoá tiêu đề: "Mã định danh" / "MÃ£ Ä‘á»‹nh danh" / "MaDinhDanh" đều hiểu như nhau
-  const headers = vals[0].map(function (c) { return tenCotChuan(c); });
-  let colMa = headers.indexOf('MaDinhDanh');
+  let headers = vals[0].map(function (c) { return tenCotChuan(c); });
+  const colMa = headers.indexOf('MaDinhDanh') === -1 ? 0 : headers.indexOf('MaDinhDanh');
   const colTen = headers.indexOf('HoTen');
   const colNs = headers.indexOf('NgaySinh');
-  // Không nhận ra tiêu đề → dùng cột đầu tiên (đúng mẫu sổ điểm), tránh mất sạch dữ liệu
-  if (colMa === -1) colMa = 0;
-  // Các cột thông tin (không phải đầu điểm) — tránh sinh ra "loại điểm" rác
-  const KHONG_PHAI_DIEM = {
-    STT: 1, Khoi: 1, Lop: 1, Mon: 1, GiaoVien: 1, Email: 1, TabName: 1,
-    HocKy: 1, SoHS: 1, NamHoc: 1, CapNhat: 1, CapNhatCuoi: 1, GhiChu: 1,
-  };
+
+  const cotDiem = cacCotDiem(headers, colMa, colTen, colNs);
+
+  // Tự chữa định dạng: nếu cột điểm đang là kiểu Ngày thì đổi về chữ để
+  // giáo viên nhìn thấy "8.8" thay vì "08/08/2026" (giá trị đã khôi phục ở dưới).
+  if (coDiemKieuNgay(vals, cotDiem) || coDinhDangNgay(sh, cotDiem, vals.length - 1)) {
+    datDinhDangChu(sh, cotDiem, Math.max(vals.length + 50, 500));
+  }
+
   const items = [];
   for (let i = 1; i < vals.length; i++) {
-    const ma = normId(vals[i][colMa]);
+    const ma = normId(giaTriO(vals[i][colMa], false));
     if (!ma) continue;
     const diem = [];
-    headers.forEach(function (h, c) {
-      if (!h || c === colMa || c === colTen || c === colNs) return;
-      if (KHONG_PHAI_DIEM[h]) return;
-      const v = String(vals[i][c] || '').trim();
-      if (v !== '') diem.push({ loaiDiem: h, diemSo: v });
+    cotDiem.forEach(function (c) {
+      const v = giaTriO(vals[i][c - 1], true);
+      if (v !== '') diem.push({ loaiDiem: headers[c - 1], diemSo: v });
     });
     items.push({
       ma: ma,
-      hoTen: colTen >= 0 ? suaLoiFont(String(vals[i][colTen] || '').trim()) : '',
-      ngaySinh: colNs >= 0 ? String(vals[i][colNs] || '').trim() : '',
+      hoTen: colTen >= 0 ? suaLoiFont(giaTriO(vals[i][colTen], false)) : '',
+      ngaySinh: colNs >= 0 ? giaTriO(vals[i][colNs], false) : '',
       diem: diem,
     });
   }
@@ -1088,6 +1204,9 @@ function docTabGiaoVien(sh) {
 /**
  * Bổ sung/cập nhật hồ sơ học sinh. items: [{ ma, hoTen, ngaySinh, lop }]
  * Chỉ ghi Sheet khi thật sự có thay đổi. Trả về true nếu đã ghi.
+ *
+ * Cột GVCN được điền tự động từ danh mục giáo viên chủ nhiệm theo lớp
+ * (trước đây luôn ghi rỗng nên cột GVCN trong HOSO trống trơn).
  */
 function upsertHoso(ss, items) {
   if (!items || !items.length) return false;
@@ -1096,18 +1215,30 @@ function upsertHoso(ss, items) {
   const chiSo = {};
   vals.forEach(function (r, i) { chiSo[normId(r[0])] = i; });
 
+  const gvcnTheoLop = docGvcnChiTiet(ss);
+  const tenGvcn = function (lop) {
+    const g = gvcnTheoLop[String(lop || '').trim()];
+    return g && g.ten ? g.ten : '';
+  };
+
   let thayDoi = false;
   items.forEach(function (it) {
     if (!it.ma) return;
+    const lop = String(it.lop || '').trim();
+    const gvcn = tenGvcn(lop);
     if (chiSo[it.ma] === undefined) {
       chiSo[it.ma] = vals.length;
-      vals.push([it.ma, it.hoTen || '', it.ngaySinh || '', it.lop || '', '']);
+      vals.push([it.ma, it.hoTen || '', it.ngaySinh || '', lop, gvcn]);
       thayDoi = true;
     } else {
       const r = vals[chiSo[it.ma]];
       if (it.hoTen && !r[1]) { r[1] = it.hoTen; thayDoi = true; }
       if (it.ngaySinh && !r[2]) { r[2] = it.ngaySinh; thayDoi = true; }
       if (it.lop && !r[3]) { r[3] = it.lop; thayDoi = true; }
+      // GVCN: điền khi trống, hoặc cập nhật khi danh sách chủ nhiệm đã thay đổi
+      const lopHienTai = String(r[3] || lop).trim();
+      const gvcnDung = tenGvcn(lopHienTai);
+      if (gvcnDung && String(r[4] || '').trim() !== gvcnDung) { r[4] = gvcnDung; thayDoi = true; }
     }
   });
   if (!thayDoi) return false;
@@ -1121,7 +1252,27 @@ function upsertHoso(ss, items) {
   sh.getRange(1, 1, 1, 5).setValues([HEADER_HOSO]).setFontWeight('bold').setBackground('#dbeafe');
   sh.getRange(2, 1, vals.length, 5).setValues(vals);
   sh.setFrozenRows(1);
+  datDinhDangChu(sh, [1], Math.max(vals.length + 100, 1000)); // mã định danh giữ số 0 đầu
   return true;
+}
+
+/**
+ * Điền cột GVCN trong HOSO theo danh sách chủ nhiệm hiện tại.
+ * Gọi ngay sau khi lưu danh sách GVCN để không phải chờ lần đồng bộ kế tiếp.
+ */
+function capNhatGvcnChoHoso(ss) {
+  const sh = ss.getSheetByName(TAB.HOSO);
+  if (!sh || sh.getLastRow() < 2) return 0;
+  const gvcnTheoLop = docGvcnChiTiet(ss);
+  const vals = sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues();
+  let soSua = 0;
+  for (let i = 0; i < vals.length; i++) {
+    const g = gvcnTheoLop[String(vals[i][3] || '').trim()];
+    const ten = g && g.ten ? g.ten : '';
+    if (ten && String(vals[i][4] || '').trim() !== ten) { vals[i][4] = ten; soSua++; }
+  }
+  if (soSua) sh.getRange(2, 1, vals.length, 5).setValues(vals);
+  return soSua;
 }
 
 /** Xóa khối điểm của một dòng danh mục (nhận thẳng { Lop, Mon, HocKy }) */
@@ -1193,6 +1344,7 @@ function caiDatHeThong() {
   taoTabVoiHeader(ss, TAB.HOSO, HEADER_HOSO);
   taoTabVoiHeader(ss, TAB.GVCN, HEADER_GVCN);
   taoTabVoiHeader(ss, TAB.NHAT_KY, HEADER_NHAT_KY);
+  taoTabVoiHeader(ss, TAB.THONG_KE, HEADER_THONG_KE);
 
   const meta = ss.getSheetByName(TAB.META) || ss.insertSheet(TAB.META);
   if (meta.getLastRow() === 0) {
@@ -1252,6 +1404,9 @@ function taoTabGiaoVien(ss, dm) {
   sh.getRange(1, 1, 1, 7).setFontWeight('bold').setBackground('#dcfce7');
   sh.setFrozenRows(1);
   sh.getRange('A:B').setHorizontalAlignment('left');
+  // Cột điểm và mã định danh để định dạng CHỮ: giáo viên gõ 8.5 sẽ giữ đúng "8.5",
+  // không bị Sheets đổi thành ngày 08/01/1900.
+  datDinhDangChu(sh, [1, 4, 5, 6, 7], 1000);
 
   const p = sh.protect().setDescription('Tab điểm của ' + (dm['GiaoVien'] || dm['TabName']));
   p.setWarningOnly(false);
@@ -1328,16 +1483,25 @@ function docTieuDe(sh) {
 }
 
 /** Chuyển 1 dòng thô thành object theo tên cột (đồng thời lưu vị trí dự phòng) */
+/** Chuyển một ô thành chuỗi an toàn: ô kiểu Ngày → dd/MM/yyyy, số → giữ nguyên */
+function giaTriChu(v) {
+  if (v === undefined || v === null) return '';
+  if (Object.prototype.toString.call(v) === '[object Date]') {
+    try { return Utilities.formatDate(v, 'Asia/Ho_Chi_Minh', 'dd/MM/yyyy'); } catch (e) { return ''; }
+  }
+  return String(v).trim();
+}
+
 function taoDong(row, dau, cotLa) {
   const obj = {};
   for (let i = 0; i < row.length; i++) {
-    const v = suaLoiFont(row[i] === undefined || row[i] === null ? '' : String(row[i]).trim());
+    const v = suaLoiFont(giaTriChu(row[i]));
     const k = dau[i] || ('cot' + i);
     if (obj[k] === undefined) obj[k] = v;   // tiêu đề trùng nhau: giữ cột đầu tiên
   }
   for (let j = 0; j < cotLa.length; j++) {
     const i = cotLa[j];
-    obj['__c' + i] = suaLoiFont(row[i] === undefined || row[i] === null ? '' : String(row[i]).trim());
+    obj['__c' + i] = suaLoiFont(giaTriChu(row[i]));
   }
   // Số cột thật của bảng: dùng để nhận biết bảng cũ 10 cột (chưa có NamHoc)
   obj.__n = row.length;
@@ -1382,8 +1546,29 @@ function docSheet(ss, ten) {
   return giaTri.map(function (row) { return taoDong(row, tieuDe.dau, tieuDe.cotLa); });
 }
 
+/**
+ * Đọc danh mục lớp–môn (mỗi dòng = 1 tab giáo viên).
+ *
+ * LỖI ĐÃ SỬA: bản trước lọc `if (r['TabName'])` và dùng thẳng r['Khoi'].
+ * Dòng nào chưa nhập TabName (hoặc TabName bị xóa) sẽ bị loại khỏi danh sách,
+ * còn Khối để trống thì đếm ra 0 → trang quản trị hiện Khối/Lớp/Lớp×Môn = 0
+ * dù tab giáo viên vẫn có trong Sheet. Giờ tự suy ra:
+ *   Khối     ← lấy số đầu của tên lớp (8A1 → 8)
+ *   TabName  ← "Lớp-Môn" (8A1-Toán)
+ *   Học kỳ   ← HK1
+ */
 function docDanhMuc(ss) {
-  const rows = docSheet(ss, TAB.DANH_MUC).filter(function (r) { return r['TabName']; });
+  const rows = docSheet(ss, TAB.DANH_MUC).map(function (r) {
+    const lop = String(r['Lop'] || '').trim();
+    const mon = String(r['Mon'] || '').trim();
+    if (!String(r['Khoi'] || '').trim()) r['Khoi'] = khoiTuLop(lop);
+    if (!String(r['TabName'] || '').trim()) r['TabName'] = lop && mon ? (lop + '-' + mon) : '';
+    if (!String(r['HocKy'] || '').trim()) r['HocKy'] = 'HK1';
+    return r;
+  }).filter(function (r) {
+    return String(r['TabName'] || '').trim() !== '';
+  });
+
   return rows.sort(function (a, b) {
     const ka = parseInt(a['Khoi'], 10) || 0, kb = parseInt(b['Khoi'], 10) || 0;
     if (ka !== kb) return ka - kb;
@@ -1482,6 +1667,48 @@ function taoTabVoiHeader(ss, ten, header) {
   return sh;
 }
 
+/**
+ * Đặt định dạng CHỮ (plain text) cho các cột chỉ định — cacCot tính từ 1.
+ *
+ * Vì sao cần: Google Sheets tự nhận dạng kiểu dữ liệu. Nếu cột điểm đang ở
+ * định dạng Ngày (do lần trước có dữ liệu dạng 05/03/2012), thì con số 8.5
+ * sẽ bị hiển thị thành "08/01/1900". Đặt định dạng chữ thì 8.5 luôn là "8.5".
+ * Đây chỉ là định dạng hiển thị — giá trị số bên dưới được giữ nguyên.
+ */
+function datDinhDangChu(sh, cacCot, soDong) {
+  if (!sh || !cacCot || !cacCot.length) return;
+  const n = Math.max(Number(soDong) || 0, 2);
+  cacCot.forEach(function (c) {
+    try { sh.getRange(2, c, n, 1).setNumberFormat('@'); } catch (e) { /* bỏ qua cột không hợp lệ */ }
+  });
+}
+
+/**
+ * Chữa định dạng các cột "dễ bị Sheets đổi kiểu" trong tab hệ thống:
+ * điểm số và mã định danh (mã phải giữ số 0 ở đầu).
+ * KHÔNG đụng tới cột NgàySinh — cột đó cần giữ đúng kiểu ngày.
+ */
+function suaDinhDangCotDiem(ss) {
+  const sh = ss.getSheetByName(TAB.DIEM_TONG);
+  if (sh && sh.getLastRow() > 0) {
+    datDinhDangChu(sh, [7, 10], Math.max(sh.getLastRow() + 100, 1000)); // MaDinhDanh, DiemSo
+  }
+  const hs = ss.getSheetByName(TAB.HOSO);
+  if (hs && hs.getLastRow() > 0) {
+    datDinhDangChu(hs, [1], Math.max(hs.getLastRow() + 100, 1000)); // MaDinhDanh
+  }
+  // Nhật ký: cột Thời gian để dạng chữ, tránh Sheets đổi thành giá trị ngày
+  const nk = ss.getSheetByName(TAB.NHAT_KY);
+  if (nk && nk.getLastRow() > 0) {
+    datDinhDangChu(nk, [1], Math.max(nk.getLastRow() + 100, 1000));
+  }
+  // Báo cáo: cột Tháng dạng "2026-12" rất dễ bị hiểu thành ngày
+  const tk = ss.getSheetByName(TAB.THONG_KE);
+  if (tk && tk.getLastRow() > 0) {
+    datDinhDangChu(tk, [1], Math.max(tk.getLastRow() + 100, 1000));
+  }
+}
+
 /* ---- bảng điểm: đọc / ghi một lần cho cả lượt đồng bộ ---- */
 
 function docBangDiem(ss) {
@@ -1495,6 +1722,9 @@ function ghiBangDiem(sh, vals) {
   sh.clearContents();
   sh.getRange(1, 1, 1, 11).setValues([HEADER_DIEM]).setFontWeight('bold').setBackground('#dbeafe');
   sh.setFrozenRows(1);
+  // Đặt định dạng chữ TRƯỚC khi ghi: nếu để định dạng tự động, "8.5" bị Sheets
+  // hiểu là ngày 08/01/1900 và cả cột điểm hiển thị thành ngày tháng.
+  datDinhDangChu(sh, [7, 10], Math.max((vals ? vals.length : 0) + 100, 1000));
   if (vals.length) sh.getRange(2, 1, vals.length, 11).setValues(vals);
 }
 
@@ -1666,14 +1896,126 @@ function docGvcnChiTiet(ss) {
   return map;
 }
 
-function ghiNhatKy(hanhDong, chiTiet, soDong) {
+/**
+ * Ghi một dòng nhật ký.
+ *
+ *   ghiNhatKy('Tra cứu', 'Học sinh tra cứu điểm', { ma, hoTen, lop })
+ *
+ * Tham số thứ 3 nhận:
+ *   - object { ma, hoTen, lop, soDong, nguoi }
+ *   - hoặc một con số (tương thích các chỗ gọi cũ: số dòng đã xử lý)
+ *
+ * Cột nhật ký: ThoiGian | HanhDong | MaDinhDanh | HoTen | Lop | ChiTiet | Nguoi
+ */
+function ghiNhatKy(hanhDong, chiTiet, thongTin) {
   try {
+    const info = (thongTin && typeof thongTin === 'object') ? thongTin : { soDong: thongTin };
     const ss = moSheet();
-    const sh = taoTabVoiHeader(ss, TAB.NHAT_KY, HEADER_NHAT_KY);
-    sh.appendRow([Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'dd/MM/yyyy HH:mm:ss'), hanhDong, chiTiet, soDong === undefined ? '' : soDong, 'admin']);
+    let sh = taoTabVoiHeader(ss, TAB.NHAT_KY, HEADER_NHAT_KY);
+    // Tab cũ chỉ có 5 cột → nâng cấp lên bố cục mới trước khi ghi
+    if (sh.getLastRow() > 0 && sh.getLastColumn() < HEADER_NHAT_KY.length) {
+      nangCapNhatKy(ss);
+      sh = ss.getSheetByName(TAB.NHAT_KY) || sh;
+    }
+    sh.appendRow([
+      Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'dd/MM/yyyy HH:mm:ss'),
+      String(hanhDong || ''),
+      String(info.ma || ''),
+      suaLoiFont(String(info.hoTen || '')),
+      String(info.lop || ''),
+      String(chiTiet || ''),
+      String(info.nguoi || 'admin'),
+    ]);
   } catch (e) {
     console.error('Ghi nhật ký thất bại: ' + e); // nhật ký lỗi không được làm hỏng thao tác chính
   }
+}
+
+/**
+ * Nâng cấp tab NHAT_KY từ bố cục cũ (5 cột) sang bố cục mới (7 cột),
+ * giữ nguyên toàn bộ dòng log đã có.
+ */
+function nangCapNhatKy(ss) {
+  const sh = ss.getSheetByName(TAB.NHAT_KY);
+  if (!sh || sh.getLastRow() < 1) return false;
+  const lc = Math.max(sh.getLastColumn(), 1);
+  const cu = sh.getRange(1, 1, sh.getLastRow(), lc).getValues();
+  const header = cu[0].map(tenCotChuan);
+  if (header.join('|') === HEADER_NHAT_KY.join('|')) return false;
+
+  const moi = cu.slice(1).map(function (row) {
+    const o = {};
+    header.forEach(function (h, i) { if (h) o[h] = row[i]; });
+    return [
+      o['ThoiGian'] || '', o['HanhDong'] || '', o['MaDinhDanh'] || '',
+      o['HoTen'] || '', o['Lop'] || '', o['ChiTiet'] || '', o['Nguoi'] || '',
+    ];
+  });
+
+  sh.clearContents();
+  sh.getRange(1, 1, 1, HEADER_NHAT_KY.length).setValues([HEADER_NHAT_KY]).setFontWeight('bold').setBackground('#dbeafe');
+  if (moi.length) sh.getRange(2, 1, moi.length, HEADER_NHAT_KY.length).setValues(moi);
+  sh.setFrozenRows(1);
+  return true;
+}
+
+/* ========================= BÁO CÁO TRUY CẬP THEO THÁNG ========================= */
+
+/**
+ * Dựng lại tab THONG_KE từ nhật ký: mỗi tháng một dòng gồm
+ *   Tháng | Số lượt tra cứu | Số học sinh khác nhau | Số lần đăng nhập admin | Cập nhật lúc
+ *
+ * Vì sao tính từ NHAT_KY thay vì đếm tăng dần mỗi lượt: mỗi lượt tra cứu mà
+ * phải đọc + ghi thêm một ô trong Sheet sẽ làm chậm đúng cái thao tác học sinh
+ * chờ đợi. Tính lại từ log thì không tốn gì cho người dùng, và số liệu luôn khớp
+ * với nhật ký (kể cả khi có người sửa tay).
+ *
+ * Kết quả được đệm 5 phút; bấm "Cập nhật báo cáo" để tính lại ngay.
+ */
+function capNhatBaoCaoThang(ss, boQuaCache) {
+  const cache = CacheService.getScriptCache();
+  if (!boQuaCache) {
+    const da = cache.get('BAOCAO_DATA');
+    if (da) { try { return JSON.parse(da); } catch (e) { /* tính lại */ } }
+  }
+
+  const log = docSheet(ss, TAB.NHAT_KY);
+  const map = {};
+  log.forEach(function (r) {
+    const t = String(r['ThoiGian'] || '').trim();
+    const m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (!m) return;
+    const thang = m[3] + '-' + pad2(m[2]);
+    if (!map[thang]) map[thang] = { thang: thang, tra: 0, dn: 0, hs: {} };
+    const e = map[thang];
+    const hd = String(r['HanhDong'] || '').trim();
+    if (hd === 'Tra cứu') {
+      e.tra++;
+      const ma = String(r['MaDinhDanh'] || '').trim();
+      if (ma) e.hs[ma] = 1;
+    } else if (hd === 'Đăng nhập') {
+      e.dn++;
+    }
+  });
+
+  const ds = Object.keys(map).sort().reverse().map(function (k) {
+    const e = map[k];
+    return { thang: k, luotTra: e.tra, soHS: Object.keys(e.hs).length, dangNhap: e.dn };
+  });
+
+  const sh = taoTabVoiHeader(ss, TAB.THONG_KE, HEADER_THONG_KE);
+  const luc = bayGio();
+  sh.clearContents();
+  sh.getRange(1, 1, 1, HEADER_THONG_KE.length).setValues([HEADER_THONG_KE])
+    .setFontWeight('bold').setBackground('#dbeafe');
+  sh.setFrozenRows(1);
+  if (ds.length) {
+    const rows = ds.map(function (x) { return [x.thang, x.luotTra, x.soHS, x.dangNhap, luc]; });
+    sh.getRange(2, 1, rows.length, HEADER_THONG_KE.length).setValues(rows);
+  }
+
+  try { cache.put('BAOCAO_DATA', JSON.stringify(ds), 300); } catch (e) {}
+  return ds;
 }
 
 /* ========================= THÔNG BÁO EMAIL ========================= */
@@ -1714,7 +2056,7 @@ function guiThongBaoDiemMoi(nhomThayThe, namHoc, hocKy, ss) {
 /* Kiểm tra/nâng cấp cấu trúc cột chỉ chạy tối đa 1 lần / 30 phút.
    Trước đây việc này chạy ở MỌI request → mỗi thao tác admin phải chờ
    thêm vài giây ghi/đọc Sheet, đó là nguyên nhân trang quản trị bị chậm. */
-const SCHEMA_CO_KEY = 'SCHEMA_OK_V4';
+const SCHEMA_CO_KEY = 'SCHEMA_OK_V6';
 const SCHEMA_CO_GIAY = 1800;
 
 function xoaCoCauTruc() {
@@ -1739,6 +2081,8 @@ function moSheet() {
     if (!cache.get(SCHEMA_CO_KEY)) {
       damBaoCotNamHoc(ss);
       damBaoCotGvcn(ss);
+      nangCapNhatKy(ss);      // nâng nhật ký lên bố cục 7 cột (có tên + lớp)
+      suaDinhDangCotDiem(ss); // chữa cột điểm bị định dạng ngày (8.8 → 08/08/2026)
       cache.put(SCHEMA_CO_KEY, '1', SCHEMA_CO_GIAY);
     }
   } catch (e) {

@@ -204,6 +204,29 @@ footer{text-align:center;padding:18px;font-size:11.5px;color:var(--slate-400)}
     </div>
 
 
+    <!-- Danh mục lớp – môn (tab GV) -->
+    <div class="card">
+      <h2>📚 Danh mục lớp – môn (tab giáo viên)</h2>
+      <div class="sub">Mỗi dòng là một tab điểm giáo viên đang nhập trong Google Sheet. Khối / Lớp / Môn lấy từ tab <b>DANH_MUC</b>; dòng nào còn thiếu sẽ được tự suy ra từ tên lớp (8A1 → Khối 8) và tên tab (8A1-Toán).</div>
+      <div class="table-scroll">
+        <table class="preview" id="tblDanhMuc"></table>
+      </div>
+      <div class="help" id="danhMucHelp"></div>
+    </div>
+
+    <!-- Báo cáo truy cập theo tháng -->
+    <div class="card">
+      <h2>📈 Báo cáo truy cập theo tháng</h2>
+      <div class="sub">Số liệu lấy từ tab <b>NHAT_KY</b> và ghi vào tab <b>THONG_KE</b> trong Google Sheet — dùng để báo cáo Ban giám hiệu.</div>
+      <div class="table-scroll">
+        <table class="preview" id="tblBaoCao"></table>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-primary" id="btnBaoCao" onclick="capNhatBaoCao()">Cập nhật báo cáo</button>
+        <span class="help" id="baoCaoHelp"></span>
+      </div>
+    </div>
+
     <!-- GVCN theo lớp -->
     <div class="card">
       <h2>🧑‍🏫 Giáo viên chủ nhiệm theo lớp</h2>
@@ -511,6 +534,8 @@ async function taiDuLieu(){
     datText('stHS', tk.soHocSinh ?? 0);
     const btnSheet = $('btnOpenSheet');
     if (btnSheet) btnSheet.href = d.sheetUrl || '#';
+    veDanhMuc(d.danhMuc);
+    veBaoCao(d.baoCao);
     // cấu hình
     datValue('cTenTruong', suaFont(meta.TEN_TRUONG));
     datValue('cPhuDe', suaFont(meta.PHU_DE));
@@ -534,6 +559,91 @@ async function taiDuLieu(){
   } catch (e){
     console.error(e);
     toast('err', 'Dữ liệu tải về không đúng định dạng: ' + (e && e.message ? e.message : e));
+  }
+}
+
+/* ---------- Bảng danh mục lớp – môn (tab GV) ---------- */
+function veDanhMuc(list){
+  const tbl = $('tblDanhMuc');
+  if (!tbl) return;
+  const ds = Array.isArray(list) ? list : [];
+  datText('danhMucHelp', ds.length ? ('Tổng cộng: ' + ds.length + ' tab lớp – môn') : '');
+
+  if (!ds.length){
+    tbl.innerHTML = '<tr><td style="color:var(--slate-400);padding:10px">Chưa có lớp – môn nào trong tab DANH_MUC của Google Sheet.</td></tr>';
+    return;
+  }
+
+  const trong = '<span style="color:var(--slate-400)">—</span>';
+  const dong = ds.map(r => {
+    const khoi = String(r['Khoi'] || '').trim();
+    const lop  = String(r['Lop'] || '').trim();
+    const mon  = String(r['Mon'] || '').trim();
+    const tab  = String(r['TabName'] || '').trim();
+    const gv   = String(r['GiaoVien'] || '').trim();
+    const soHs = String(r['SoHS'] || '').trim();
+    const cn   = String(r['CapNhatCuoi'] || '').trim();
+    return '<tr>'
+      + '<td>' + (khoi ? esc(khoi) : trong) + '</td>'
+      + '<td><b>' + esc(lop) + '</b></td>'
+      + '<td>' + esc(mon) + '</td>'
+      + '<td>' + esc(lop + ' · ' + mon) + '</td>'
+      + '<td>' + esc(tab) + '</td>'
+      + '<td>' + (gv ? esc(gv) : trong) + '</td>'
+      + '<td style="text-align:right">' + (soHs ? esc(soHs) : trong) + '</td>'
+      + '<td>' + (cn ? esc(cn) : trong) + '</td>'
+      + '</tr>';
+  }).join('');
+
+  tbl.innerHTML = '<thead><tr>'
+    + '<th>Khối</th><th>Lớp</th><th>Môn</th><th>Lớp × Môn</th>'
+    + '<th>Tab giáo viên</th><th>Giáo viên</th><th>Số HS</th><th>Cập nhật</th>'
+    + '</tr></thead><tbody>' + dong + '</tbody>';
+}
+
+/* ---------- Bảng báo cáo truy cập theo tháng ---------- */
+function veBaoCao(list){
+  const tbl = $('tblBaoCao');
+  if (!tbl) return;
+  const ds = Array.isArray(list) ? list : [];
+
+  if (!ds.length){
+    tbl.innerHTML = '<tr><td style="color:var(--slate-400);padding:10px">Chưa có dữ liệu — báo cáo sẽ xuất hiện sau khi học sinh bắt đầu tra cứu điểm.</td></tr>';
+    return;
+  }
+
+  const dong = ds.map(x => '<tr>'
+    + '<td><b>' + esc(x.thang) + '</b></td>'
+    + '<td style="text-align:right">' + esc(String(x.luotTra ?? 0)) + '</td>'
+    + '<td style="text-align:right">' + esc(String(x.soHS ?? 0)) + '</td>'
+    + '<td style="text-align:right">' + esc(String(x.dangNhap ?? 0)) + '</td>'
+    + '</tr>').join('');
+
+  tbl.innerHTML = '<thead><tr>'
+    + '<th>Tháng</th>'
+    + '<th style="text-align:right">Lượt tra cứu</th>'
+    + '<th style="text-align:right">Học sinh khác nhau</th>'
+    + '<th style="text-align:right">Lần đăng nhập admin</th>'
+    + '</tr></thead><tbody>' + dong + '</tbody>';
+}
+
+async function capNhatBaoCao(){
+  const btn = $('btnBaoCao');
+  if (btn) btn.disabled = true;
+  datText('baoCaoHelp', 'Đang tính lại…');
+  try {
+    const res = await apiPost('baoCaoRefresh');
+    if (xuLyKetQua(res)){
+      veBaoCao(res.baoCao || []);
+      datText('baoCaoHelp', 'Đã cập nhật lúc ' + new Date().toLocaleTimeString('vi-VN'));
+    } else {
+      datText('baoCaoHelp', '');
+    }
+  } catch (e){
+    datText('baoCaoHelp', '');
+    toast('err', 'Không cập nhật được báo cáo. Kiểm tra mạng rồi thử lại.');
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
