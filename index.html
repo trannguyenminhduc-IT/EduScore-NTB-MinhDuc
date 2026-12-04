@@ -165,7 +165,7 @@ body{
 .updated-chip{font-size:12px;color:var(--slate-500);display:inline-flex;align-items:center;gap:6px}
 .updated-chip svg{width:13px;height:13px}
 
-.stats-row{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-top:14px}
+.stats-row{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
 .stat-box{
   background:#fff;border:1px solid var(--slate-200);border-radius:var(--radius-sm);
   padding:12px 8px;text-align:center;box-shadow:var(--shadow-card);
@@ -174,6 +174,29 @@ body{
 .stat-label{font-size:11.5px;color:var(--slate-500);font-weight:600;text-transform:uppercase;letter-spacing:.3px;margin-top:2px}
 .stat-box.b .stat-num{color:var(--blue-700)}
 .stat-box.v .stat-num{color:var(--violet-600)}
+.stat-box.g .stat-num{color:var(--green-600)}
+
+/* Thứ hạng trong lớp */
+.rank-chip{
+  font-size:12.5px;font-weight:600;color:var(--blue-800);
+  background:var(--blue-50);border:1px solid var(--blue-100);
+  padding:4px 12px;border-radius:999px;display:inline-flex;align-items:center;gap:6px;
+}
+.rank-chip b{font-weight:800;color:var(--blue-700)}
+
+/* Bảng top 5 trong hộp thoại xếp hạng */
+.rank-list{display:flex;flex-direction:column;gap:6px;margin:4px 0 2px}
+.rank-row{
+  display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;
+  background:var(--slate-50);border:1px solid var(--slate-200);font-size:13.5px;
+}
+.rank-row.me{background:var(--blue-50);border-color:var(--blue-100);font-weight:700}
+.rank-row .r{flex:none;width:26px;height:26px;border-radius:50%;background:#fff;border:1px solid var(--slate-200);
+  display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;color:var(--slate-600)}
+.rank-row.me .r{background:var(--blue-600);border-color:var(--blue-600);color:#fff}
+.rank-row .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rank-row .c{flex:none;font-size:11.5px;color:var(--slate-500);font-weight:600}
+.rank-row .d{flex:none;font-weight:800;color:var(--blue-700);min-width:44px;text-align:right}
 
 .section-title{
   margin:26px 2px 12px;font-size:15px;font-weight:700;color:var(--slate-700);
@@ -332,11 +355,13 @@ footer .disclaimer{font-size:11.5px;color:var(--slate-400);margin-top:10px;font-
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
           <span id="updatedText">Dữ liệu học kỳ —</span>
         </span>
+        <span class="rank-chip" id="rankChip" style="display:none"></span>
       </div>
     </div>
 
     <div class="stats-row">
       <div class="stat-box b"><div class="stat-num" id="statSubjects">0</div><div class="stat-label">Môn có điểm</div></div>
+      <div class="stat-box g"><div class="stat-num" id="statTbmTong">—</div><div class="stat-label" title="Trung bình các môn có điểm, không tính 4 môn xếp loại Đ/CĐ">TBM tổng</div></div>
       <div class="stat-box v"><div class="stat-num" id="statTerm">—</div><div class="stat-label">Học kỳ</div></div>
     </div>
 
@@ -345,6 +370,14 @@ footer .disclaimer{font-size:11.5px;color:var(--slate-400);margin-top:10px;font-
     <div class="status-card status-warn" id="redWarn" style="display:none;margin-top:14px"></div>
 
     <div class="actions">
+      <button class="btn btn-outline" onclick="xemXepHang('lop')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 21h8"></path><path d="M12 17v4"></path><path d="M7 4h10v4a5 5 0 0 1-10 0z"></path><path d="M17 5h3v2a4 4 0 0 1-4 4"></path><path d="M7 5H4v2a4 4 0 0 0 4 4"></path></svg>
+        Top 5 lớp
+      </button>
+      <button class="btn btn-outline" onclick="xemXepHang('khoi')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+        Top 5 khối
+      </button>
       <button class="btn btn-outline" onclick="window.print()">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
         In kết quả
@@ -370,6 +403,18 @@ footer .disclaimer{font-size:11.5px;color:var(--slate-400);margin-top:10px;font-
       <button class="btn btn-primary" onclick="xacMinhVaTraCuu()">Xác nhận</button>
     </div>
     <p id="verifyErr" style="color:var(--red-600);font-size:12.5px;font-weight:600;margin-top:10px;display:none"></p>
+  </div>
+</div>
+
+<!-- Modal xếp hạng theo TBM TỔNG -->
+<div class="modal-overlay" id="rankModal">
+  <div class="modal-card" style="max-width:460px;text-align:left">
+    <h3 id="rankTitle" style="text-align:center">Xếp hạng</h3>
+    <p id="rankSub" style="text-align:center"></p>
+    <div class="rank-list" id="rankList"></div>
+    <div class="modal-actions">
+      <button class="btn btn-primary" onclick="dongModalXepHang()">Đóng</button>
+    </div>
   </div>
 </div>
 
@@ -672,6 +717,9 @@ function renderResult(payload){
   const nhanHK = String(payload.hocKy || CONFIG.HOC_KY_LABEL || '');
   $('statTerm').textContent = /(học kỳ|học kì)\s*(2|ii)\b/i.test(nhanHK) ? 'HK2' : 'HK1';
 
+  // TBM TỔNG + thứ hạng trong lớp (do máy chủ tính, đã bỏ 4 môn Đ/CĐ)
+  hienThiXepHang(payload.data.xepHang);
+
   const warn = $('redWarn');
   if (coMonDo){
     warn.className = 'status-card show status-warn';
@@ -688,6 +736,65 @@ function renderResult(payload){
   // Ghi nhớ mã vừa tra để lần sau mở trang không phải gõ lại
   try { if (lastQuery) localStorage.setItem('ntb_lastId', lastQuery); } catch(e){}
   $('result').scrollIntoView({behavior:'smooth', block:'start'});
+}
+
+/* ---------------- Xếp hạng theo TBM TỔNG ---------------- */
+let duLieuXepHang = null;
+
+function hienThiXepHang(xh){
+  duLieuXepHang = xh || null;
+  const chip = $('rankChip');
+  const oTbm = $('statTbmTong');
+
+  if (!xh){
+    if (chip) chip.style.display = 'none';
+    if (oTbm) oTbm.textContent = '—';
+    return;
+  }
+
+  if (oTbm){
+    oTbm.textContent = (xh.tbmTong === null || xh.tbmTong === undefined)
+      ? '—' : Number(xh.tbmTong).toFixed(1);
+  }
+
+  if (chip && xh.lop && xh.lop.hang){
+    chip.style.display = 'inline-flex';
+    chip.innerHTML = '🏅 Hạng <b>' + esc(xh.lop.hang) + '/' + esc(xh.lop.siSo) + '</b> trong lớp';
+  } else if (chip){
+    chip.style.display = 'none';
+  }
+}
+
+function xemXepHang(loai){
+  const xh = duLieuXepHang;
+  if (!xh) return;
+
+  const laKhoi = loai === 'khoi';
+  const ds = (laKhoi ? xh.topKhoi : xh.topLop) || [];
+  const phamVi = (laKhoi ? xh.khoi : xh.lop) || {};
+  const tenPhamVi = (laKhoi ? 'khối ' : 'lớp ') + (phamVi.ten || '');
+
+  $('rankTitle').textContent = laKhoi ? '⭐ Top 5 cao nhất khối' : '🏆 Top 5 cao nhất lớp';
+  $('rankSub').textContent = ds.length
+    ? ('Theo TBM TỔNG trong ' + tenPhamVi + ' — ' + (phamVi.siSo || 0) + ' học sinh')
+    : ('Chưa có dữ liệu xếp hạng cho ' + tenPhamVi + '.');
+
+  $('rankList').innerHTML = ds.map(function (x) {
+    const laToi = String(x.ma) === String(xh.ma);
+    const diem = (x.tbm === null || x.tbm === undefined) ? '—' : Number(x.tbm).toFixed(1);
+    return '<div class="rank-row' + (laToi ? ' me' : '') + '">'
+      + '<span class="r">' + esc(x.hang) + '</span>'
+      + '<span class="n">' + esc(suaFont(x.ten)) + (laToi ? ' <span style="color:var(--blue-700)">(bạn)</span>' : '') + '</span>'
+      + (laKhoi ? '<span class="c">' + esc(x.lop) + '</span>' : '')
+      + '<span class="d">' + diem + '</span>'
+      + '</div>';
+  }).join('');
+
+  $('rankModal').classList.add('show');
+}
+
+function dongModalXepHang(){
+  $('rankModal').classList.remove('show');
 }
 
 /* ---------------- Luồng tra cứu ---------------- */
@@ -813,6 +920,7 @@ function resetToSearch(){
   lastQuery = '';
   pendingPayload = null;
   dangXacMinh = false;
+  duLieuXepHang = null;
   hideStatus();
   $('searchInput').focus();
   window.scrollTo({top:0, behavior:'smooth'});

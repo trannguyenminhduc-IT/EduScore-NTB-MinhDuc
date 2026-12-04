@@ -81,7 +81,7 @@ const MAT_KHAU_MAC_DINH = 'ntb2027';
  */
 
 /** Phiên bản code — dùng để kiểm tra đã triển khai đúng bản chưa: ?action=version */
-const PHIEN_BAN = '2026-12-02.1';
+const PHIEN_BAN = '2026-12-04.1';
 
 /* ========================= ROUTER CHÍNH ========================= */
 
@@ -219,6 +219,17 @@ function traCuu(idRaw, dobRaw) {
   const cached = cache.get(cacheKey);
   if (cached) return JSON.parse(cached);
 
+  const lopHs = String(hosoRow['Lop'] || '').trim();
+  const khoiHs = khoiTuLop(lopHs);
+
+  // Xếp hạng là thông tin phụ — lỗi ở đây không được làm hỏng việc tra cứu điểm
+  let xepHang = null;
+  try {
+    if (lopHs) xepHang = layXepHang(ss, namHocLoc, hocKyLoc, id, lopHs, khoiHs);
+  } catch (e) {
+    console.error('Xếp hạng: ' + e);
+  }
+
   const payload = {
     ok: true,
     namHoc: namHocLoc,
@@ -227,6 +238,7 @@ function traCuu(idRaw, dobRaw) {
     data: {
       profile: chuyenHosoProfile(ss, hosoRow),
       subjects: docDiemTong(ss, id, hocKyLoc, namHocLoc),
+      xepHang: xepHang,
     },
   };
   cache.put(cacheKey, JSON.stringify(payload), CACHE_GIAY);
@@ -320,6 +332,212 @@ function chuyenHosoProfile(ss, row) {
   return p;
 }
 
+/* ========================= TBM TỔNG & XẾP HẠNG ========================= */
+
+/* 4 môn đánh giá Đạt / Chưa đạt — KHÔNG tính vào TBM TỔNG */
+const MON_DAT_CHUA_DAT = ['Giáo dục thể chất', 'Nghệ thuật', 'Hoạt động trải nghiệm', 'Giáo dục địa phương'];
+
+/** Xếp loại một đầu điểm theo tên cột — giống hệt hàm kindOf ở index.html */
+function phanLoaiDiem(loai) {
+  const s = boDau(String(loai || '')).toLowerCase();
+  if (/tb|trung binh/.test(s)) return 'TB';
+  if (/cuoi ky|cuoi ki|ck\b|thi cuoi/.test(s)) return 'CK';
+  if (/giua ky|giua ki|gk\b|thi giua/.test(s)) return 'GK';
+  return 'TX';
+}
+
+/**
+ * TBM của một môn theo Thông tư 22/2021:
+ *   (Σ điểm thường xuyên + 2×GK + 3×CK) / (số đầu điểm TX + 5)
+ * Nếu sổ điểm đã có sẵn dòng TB thì dùng số chính thức đó.
+ * Dùng đúng công thức của trang tra cứu để điểm hiển thị và thứ hạng luôn khớp nhau.
+ */
+function tbmMotMon(items) {
+  const tx = [], gk = [], ck = [];
+  let chinhThuc = null;
+  items.forEach(function (it) {
+    const n = parseFloat(String(it.diemSo == null ? '' : it.diemSo).replace(',', '.'));
+    if (isNaN(n)) return;
+    const k = phanLoaiDiem(it.loaiDiem);
+    if (k === 'TB') chinhThuc = n;
+    else if (k === 'CK') ck.push(n);
+    else if (k === 'GK') gk.push(n);
+    else tx.push(n);
+  });
+  if (chinhThuc !== null) return chinhThuc;
+  let tu = tx.reduce(function (a, b) { return a + b; }, 0), mau = tx.length;
+  if (gk.length) { tu += 2 * gk[0]; mau += 2; }
+  if (ck.length) { tu += 3 * ck[ck.length - 1]; mau += 3; }
+  if (!mau) return null;
+  return Math.round((tu / mau) * 10) / 10;
+}
+
+/**
+ * Tính TBM TỔNG cho toàn bộ học sinh trong một học kỳ:
+ * bỏ 4 môn Đ/CĐ, lấy trung bình TBM của các môn còn lại.
+ * Trả về { ds: [{ma,ten,lop,khoi,tbm,soMon}], siSo: {lop: sĩ số} }
+ */
+function tinhTbmToanTruong(ss, namHoc, hocKy) {
+  const siSo = {};
+  const shHoso = ss.getSheetByName(TAB.HOSO);
+  if (shHoso && shHoso.getLastRow() > 1) {
+    const lops = shHoso.getRange(2, 4, shHoso.getLastRow() - 1, 1).getValues();
+    lops.forEach(function (r) {
+      const l = String(r[0] || '').trim();
+      if (l) siSo[l] = (siSo[l] || 0) + 1;
+    });
+  }
+
+  const sh = ss.getSheetByName(TAB.DIEM_TONG);
+  if (!sh || sh.getLastRow() < 2) return { ds: [], siSo: siSo };
+
+  const tieuDe = docTieuDe(sh);
+  const idx = function (ten, macDinh) {
+    const i = tieuDe.dau.indexOf(ten);
+    return i >= 0 ? i : macDinh;
+  };
+  const iKhoi = idx('Khoi', 0), iLop = idx('Lop', 1), iMon = idx('Mon', 2), iHK = idx('HocKy', 4),
+        iNH = idx('NamHoc', 5), iMa = idx('MaDinhDanh', 6), iTen = idx('HoTen', 7),
+        iLoai = idx('LoaiDiem', 8), iDiem = idx('DiemSo', 9);
+
+  const vals = sh.getRange(2, 1, sh.getLastRow() - 1, tieuDe.soCot).getValues();
+
+  // Nhớ kết quả chuẩn hoá học kỳ: hàm này chạy bỏ dấu + regex nên không thể
+  // gọi thẳng cho từng dòng của bảng vài chục nghìn dòng.
+  const hkCache = Object.create(null);
+  const hkCua = function (v) {
+    const k = String(v == null ? '' : v);
+    if (hkCache[k] === undefined) hkCache[k] = chuanHoaHocKy(k);
+    return hkCache[k];
+  };
+
+  const the = Object.create(null);
+  for (let i = 0; i < vals.length; i++) {
+    const row = vals[i];
+    const hk = hkCua(row[iHK]);
+    if (hocKy && hk && hk !== hocKy) continue;
+    const nh = chuanHoaNamHoc(row[iNH]);
+    if (namHoc && nh && nh !== namHoc) continue;
+    const ma = normId(row[iMa]);
+    if (!ma) continue;
+
+    let o = the[ma];
+    if (!o) o = the[ma] = { ma: ma, ten: '', lop: '', khoi: '', mon: Object.create(null) };
+    const mon = chuanHoaMon(String(row[iMon] || '')) || 'Khác';
+    if (!o.mon[mon]) o.mon[mon] = [];
+    o.mon[mon].push({ loaiDiem: String(row[iLoai] || ''), diemSo: giaTriO(row[iDiem], true) });
+    if (!o.ten) o.ten = suaLoiFont(String(row[iTen] || ''));
+    if (!o.lop) o.lop = String(row[iLop] || '').trim();
+    if (!o.khoi) o.khoi = String(row[iKhoi] || '').trim();
+  }
+
+  const ds = [];
+  Object.keys(the).forEach(function (ma) {
+    const o = the[ma];
+    let tong = 0, dem = 0;
+    Object.keys(o.mon).forEach(function (mon) {
+      if (MON_DAT_CHUA_DAT.indexOf(mon) !== -1) return;
+      const t = tbmMotMon(o.mon[mon]);
+      if (t === null) return;
+      tong += t; dem++;
+    });
+    if (!dem) return;
+    ds.push({
+      ma: ma,
+      ten: o.ten || 'Học sinh',
+      lop: o.lop,
+      khoi: o.khoi || khoiTuLop(o.lop),
+      tbm: Math.round((tong / dem) * 100) / 100,
+      soMon: dem,
+    });
+  });
+
+  return { ds: ds, siSo: siSo };
+}
+
+/** Sắp xếp giảm dần theo TBM TỔNG và gán hạng (bằng điểm thì đồng hạng) */
+function xepHangDanhSach(ds) {
+  ds.sort(function (a, b) { return b.tbm - a.tbm || SAP_XEP_VI.compare(a.ten, b.ten); });
+  let hang = 0, diemTruoc = null;
+  ds.forEach(function (x, i) {
+    if (diemTruoc === null || x.tbm !== diemTruoc) { hang = i + 1; diemTruoc = x.tbm; }
+    x.hang = hang;
+  });
+  return ds;
+}
+
+/**
+ * Thứ hạng của một học sinh trong LỚP và trong KHỐI + top 5 mỗi phạm vi.
+ * Kết quả được đệm 10 phút theo từng lớp/khối nên chỉ lần tra cứu đầu tiên
+ * của mỗi lớp phải quét bảng điểm; các lượt sau lấy từ bộ đệm.
+ */
+function layXepHang(ss, namHoc, hocKy, ma, lop, khoi) {
+  const cache = CacheService.getScriptCache();
+  const theHe = PropertiesService.getScriptProperties().getProperty('CACHE_GEN') || '0';
+  const goc = 'XH:' + theHe + ':' + namHoc + ':' + hocKy + ':';
+
+  let dsLop = null, dsKhoi = null, siSo = {};
+  try {
+    const a = cache.get(goc + 'L:' + lop);
+    const b = cache.get(goc + 'K:' + khoi);
+    const c = cache.get(goc + 'S');
+    if (a) dsLop = JSON.parse(a);
+    if (b) dsKhoi = JSON.parse(b);
+    if (c) siSo = JSON.parse(c) || {};
+  } catch (e) { /* bộ đệm hỏng → tính lại */ }
+
+  if (!dsLop || !dsKhoi) {
+    const kq = tinhTbmToanTruong(ss, namHoc, hocKy);
+    siSo = kq.siSo || {};
+    const theoLop = {}, theoKhoi = {};
+    kq.ds.forEach(function (x) {
+      if (x.lop) (theoLop[x.lop] = theoLop[x.lop] || []).push(x);
+      if (x.khoi) (theoKhoi[x.khoi] = theoKhoi[x.khoi] || []).push(x);
+    });
+    Object.keys(theoLop).forEach(function (l) {
+      xepHangDanhSach(theoLop[l]);
+      try { cache.put(goc + 'L:' + l, JSON.stringify(theoLop[l]), 600); } catch (e) {}
+    });
+    Object.keys(theoKhoi).forEach(function (k) {
+      xepHangDanhSach(theoKhoi[k]);
+      try { cache.put(goc + 'K:' + k, JSON.stringify(theoKhoi[k]), 600); } catch (e) {}
+    });
+    try { cache.put(goc + 'S', JSON.stringify(siSo), 600); } catch (e) {}
+    dsLop = theoLop[lop] || [];
+    dsKhoi = theoKhoi[khoi] || [];
+  }
+
+  const tim = function (ds, m) {
+    for (let i = 0; i < ds.length; i++) if (ds[i].ma === m) return ds[i];
+    return null;
+  };
+  const toiLop = tim(dsLop, ma);
+  const toiKhoi = tim(dsKhoi, ma);
+
+  // Sĩ số khối = tổng sĩ số các lớp thuộc khối đó
+  const lopsKhoi = {};
+  dsKhoi.forEach(function (x) { if (x.lop) lopsKhoi[x.lop] = 1; });
+  const siSoKhoi = Object.keys(lopsKhoi).reduce(function (s, l) {
+    return s + (siSo[l] || 0);
+  }, 0) || dsKhoi.length;
+
+  const top = function (ds) {
+    return ds.slice(0, 5).map(function (x) {
+      return { ma: x.ma, ten: x.ten, lop: x.lop, tbm: x.tbm, hang: x.hang };
+    });
+  };
+
+  return {
+    ma: ma,
+    tbmTong: toiLop ? toiLop.tbm : null,
+    soMon: toiLop ? toiLop.soMon : 0,
+    lop: { ten: lop, hang: toiLop ? toiLop.hang : null, siSo: siSo[lop] || dsLop.length },
+    khoi: { ten: khoi, hang: toiKhoi ? toiKhoi.hang : null, siSo: siSoKhoi },
+    topLop: top(dsLop),
+    topKhoi: top(dsKhoi),
+  };
+}
+
 /* ---- Danh sách GVCN theo lớp (tab GVCN: Lop|GVCN|Email|DienThoai) ---- */
 
 /**
@@ -357,7 +575,25 @@ function tachDongGvcn(line) {
   if (/^(lop|stt|tt)$/.test(lopKey)) return null;
   if (/^(gvcn|giao vien|ho ten|ho va ten|ten giao vien)$/.test(gvKey)) return null;
   if (/^tong/.test(lopKey)) return null;
-  return { lop: lop, gv: suaLoiFont(gv), email: email, phone: phone };
+  return { lop: lop, gv: suaLoiFont(gv), email: email, phone: chuanHoaSdt(phone) };
+}
+
+/**
+ * Chuẩn hoá số điện thoại Việt Nam.
+ *
+ * LỖI ĐÃ SỬA: ô số điện thoại trong Sheet để định dạng tự động nên Sheets lưu
+ * "0979956715" thành số 979956715 → mất số 0 đầu, trang tra cứu hiện
+ * "SĐT: 979956715". Số di động Việt Nam có 10 chữ số và bắt đầu bằng 0,
+ * nên nếu đọc ra 9 chữ số thì thêm lại số 0; cũng quy +84… về dạng 0….
+ */
+function chuanHoaSdt(v) {
+  let s = String(v == null ? '' : v).trim();
+  if (!s) return '';
+  s = s.replace(/[^\d+]/g, '');
+  if (/^\+?84/.test(s)) s = '0' + s.replace(/^\+?84/, '');
+  s = s.replace(/\D/g, '');
+  if (s.length === 9) s = '0' + s;
+  return s;
 }
 
 /** Nhận văn bản nhiều dòng dạng "8A1 | Trần Văn B" hoặc dán từ Excel (tab) */
@@ -1879,6 +2115,9 @@ function damBaoCotGvcn(ss) {
   for (let i = 0; i < 4; i++) if (hienTai[i] !== HEADER_GVCN[i]) canSua = true;
   // Chỉ ghi khi thật sự sai (trước đây luôn tô đậm + tô màu ở mọi request)
   if (canSua) sh.getRange(1, 1, 1, 4).setValues([HEADER_GVCN]).setFontWeight('bold').setBackground('#dbeafe');
+  // Cột số điện thoại để dạng CHỮ: nếu để tự động, Sheets đổi 0979956715
+  // thành số 979956715 và mất số 0 đầu.
+  datDinhDangChu(sh, [4], Math.max(sh.getLastRow() + 50, 500));
 }
 
 function docGvcnChiTiet(ss) {
@@ -1889,7 +2128,7 @@ function docGvcnChiTiet(ss) {
     if (lop) map[lop] = {
       ten: suaLoiFont(r['GVCN'] || ''),
       email: String(r['Email'] || '').trim(),
-      phone: String(r['DienThoai'] || '').trim(),
+      phone: chuanHoaSdt(r['DienThoai']),
     };
   });
   __GVCN_MAP = map;
